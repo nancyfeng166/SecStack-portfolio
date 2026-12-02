@@ -8,6 +8,8 @@
 
 SecStack 是一个以资产图谱为中枢的安全方法论编排平台——每个安全域不是零散的工具脚本，而是一套完整的、可独立落地的最佳实践方案，通过统一的资产图谱实现跨域联动。与安全工具堆叠的本质区别在于：传统方案每样做一件事且发现互不关联，SecStack 将所有发现挂载到同一资产节点上，让漏洞、攻击面、数据分级、合规状态在同一张图上形成关联。核心价值是让安全从"事后发现孤立的漏洞列表"变成"事前推演有上下文的攻击叙事，事中自动化阻断，事后可审计闭环"。
 
+**Agent 专题**：[四个安全 Agent 的工程实现](AGENT_SHOWCASE.md)——红队渗透、白盒审计、日志研判与脱敏的实现取舍与边界。
+
 ---
 
 ## 目录
@@ -28,6 +30,15 @@ SecStack 是一个以资产图谱为中枢的安全方法论编排平台——�
   - 2.12 渗透测试管理与验证闭环
   - 2.13 合规审计
   - 2.14 AI 助手与工作台
+  - 2.15 主机扫描与端口风险管理
+  - 2.16 安全发布与容器安全
+  - 2.17 AI 大脑编排内核
+  - 2.18 红队测试与评估自评
+  - 2.19 AI 运维与监控
+  - 2.20 安全态势可视化
+  - 2.21 安全问题统一管理
+  - 2.22 安全 Skill 管理
+  - 2.23 身份认证与访问控制
 - [3. 前端能力全景](#3-前端能力全景)
   - 3.1 顶部入口 · AI 工作台
   - 3.2 开发安全 · 安全需求与设计
@@ -118,6 +129,8 @@ SecStack 是一个以资产图谱为骨架、LLM 为调度引擎的企业全栈�
 
 ## 2. 核心安全方案
 
+> 平台覆盖 37 个能力模块 / 176 项安全能力。能力状态分三类：**生产接线**（端到端可用）、**已实现未接线**（模块完成但生产路径尚未接入，见 10.2）、**demo 降级**（外部工具缺失时自动降级演示数据，结果带 degraded / is_mock 标记）。本章按 23 个核心安全方法论域展开——每个域是一套完整方法论而非零散工具脚本，通过统一的资产图谱实现跨域联动。
+
 ### 2.1 资产图谱引擎
 
 **一句话定义**：资产台账作为全平台坐标系——向所有安全能力供血、定靶，所有安全能力的发现反哺回台账。将逻辑资产（产品/服务/API）和物理资产（主机/数据库/容器/仓库）统一建模，通过闭包表存储拓扑关系，让每个安全发现都有资产上下文。
@@ -130,7 +143,7 @@ SecStack 是一个以资产图谱为骨架、LLM 为调度引擎的企业全栈�
 
 - **逻辑/物理双模而非单一资产类型**：安全分析需要两种视角——业务视角（"用户中心服务"有没有安全风险）和基础设施视角（"10.0.1.5 这台主机"暴露了什么端口）。双模设计让同一个安全发现既能按业务归属追溯（影响哪个产品），又能按物理拓扑推演（攻击者从哪台机器打到哪台机器）。代价是建模复杂度增加——需要维护逻辑-物理之间的关联边（deploy_on / uses_db / exposes_api / source_from）。
 
-- **影子资产兜底而非丢弃无主发现**：安全扫描经常发现"不在资产台账里的东西"——一台没登记的主机、一个没纳管的 API 端点、一个文档之外的数据库。传统做法是丢弃或标记为"未知资产"，信息就此丢失。SecStack 的做法：OrphanCorrelator 先尝试正则提取指纹（IP/域名/仓库 URL/DB 连接字符串）→ 指纹匹配失败则走 LLM 语义提取 → 仍然匹配不到则自动创建 status=unconfirmed 的影子资产节点。后续人工审核时可将影子资产"转正"——status 变为 confirmed 后，该节点上的所有历史发现自动激活，参与攻击图构建和风险冒泡。代价是资产池会混入噪音（假阳性影子），通过定期清理长期未转正的影子节点（> 90 天无活动）来控制。
+- **影子资产兜底而非丢弃无主发现**：安全扫描经常发现"不在资产台账里的东西"——一台没登记的主机、一个没纳管的 API 端点、一个文档之外的数据库。传统做法是丢弃或标记为"未知资产"，信息就此丢失。SecStack 的做法：OrphanCorrelator 先尝试正则提取指纹（IP/域名/仓库 URL/DB 连接字符串）→ 指纹匹配失败则走 LLM 语义提取 → 仍然匹配不到则自动创建 status=unconfirmed 的影子资产节点。后续人工审核时可将影子资产"转正"——status 变为 confirmed 后，该节点上的所有历史发现自动激活，参与攻击图构建和风险冒泡。代价是资产池会混入噪音（假阳性影子），通过人工驳回（`reject_shadow_asset` / `batch_reject`）与定期清理脚本来控制。
 
 - **闭包表而非递归 CTE 做子树查询**：安全运营最频繁的查询是"某个产品线下所有主机的漏洞汇总"和"从数据库到公网出口经过哪些节点"。闭包表将 O(n) 递归变为 O(1) EXISTS 查询。代价是写入时多维护一张路径表——资产树每次变更都要重建受影响的路径行。但资产变更频率远低于查询频率，这个权衡成立。
 
@@ -142,7 +155,7 @@ SecStack 是一个以资产图谱为骨架、LLM 为调度引擎的企业全栈�
 - **归因**：无主 Finding 由 `OrphanCorrelator` 正则 + LLM 提取指纹，自动归因到最近资产；
 - **治理**：安全运营对影子资产转正（`source='manual'`、`status='confirmed'`，参与正式拓扑与风险评分）或驳回；
 - **反哺**：渗透结束 `pentest_asset_writeback` 把端口/技术栈/CPE/漏洞幂等回写；SCA/SAST 把 CVE/代码漏洞挂回 asset_id；
-- **呈现**：风险冒泡到祖先节点 → `RiskScorer` 综合评分 → `heatmap-products`/`heatmap-assets` 只读呈现热力图，任意节点可查完整安全画像（漏洞 + 攻击面 + 数据等级 + 合规状态）。
+- **呈现**：风险冒泡到祖先节点 → `calculate_asset_risk()` 综合评分 → `heatmap-products`/`heatmap-assets` 只读呈现热力图，任意节点可查完整安全画像（漏洞 + 攻击面 + 数据等级 + 合规状态）。
 
 ![资产台账自进化飞轮](images/资产台账.png)
 
@@ -150,7 +163,7 @@ SecStack 是一个以资产图谱为骨架、LLM 为调度引擎的企业全栈�
 
 ![资产热力图](images/资产热力图.png)
 
-> **资产风险热力图**：实时展示核心资产的风险状态（注：通过四象限虚拟位置展示资产的网络位置，通过台账资产通过血缘解析呈现真实的资产交互关系，可以下沉到微服务级别）
+> **资产风险热力图**：实时展示核心资产的风险状态（注：通过四象限虚拟位置展示资产的网络位置，台账资产通过血缘解析呈现真实的资产交互关系，可以下沉到微服务级别）
 
 ---
 
@@ -183,7 +196,7 @@ stateDiagram-v2
 
 - **VALID_TRANSITIONS 硬约束而非自由流转**：漏洞状态不是任意流转的——只能沿预定义的合法路径迁移（如 fixed 只能到 closed 或回退到 in_progress，不能直接到 open）。这层约束防止误操作（如把 CRITICAL 漏洞从 fixed 直接标为 closed 跳过验证），同时让自动化流程能依赖确定的状态语义。代价是灵活性降低——某些组织的修复流程差异需要改代码适配。
 
-**闭环**：各模块扫描 → VulnStore.create() 创建 open 记录 → 修复后 update_status(fixed) → 验证后 update_status(closed) → audit.jsonl 完整审计链。
+**闭环**：各模块扫描 → VulnStore.create() 创建 open 记录 → 修复后 transition 到 fixed → 验证后 transition 到 closed → audit.jsonl 完整审计链。
 
 ---
 
@@ -193,7 +206,7 @@ stateDiagram-v2
 
 **解决的安全本质问题**：供应链安全的痛点不是"能不能扫出 CVE"，而是扫描结果和修复路径脱节——扫出来一堆 CVE，开发者不知道先修哪个、修到什么版本最安全又不破坏兼容性、修完怎么验证、修不好的怎么兜底。本质是缺少从发现到治理的连贯决策链。
 
-**方法论简述**：BOM 解析（Docker 内执行 cyclonedx-maven-plugin，非 pom.xml 字符串匹配）→ 依赖路径构建（过滤 Maven 调解淘汰的幽灵边，introduced_by 多对多归因）→ 双源 CVE 匹配（OSV.dev REST API + 11 个离线 CVE JSON，自动降级）→ 杠杆排序（leverage = Σ 子树去重漏洞加权 + λ×max(子树许可证传染分)，先修一个父依赖消除 N 个子传递漏洞）→ 三圈版本选型（安全圈 ∩ 兼容圈 ∩ 稳定圈，拒绝预发布和 <7 天新发布防投毒）→ 四段哈希链锚定（git_commit→pom_hash→bom_hash→vuln_set_hash）→ verify-rescan 比对 delta（eliminated/new/unchanged）→ 双签豁免兜底（dev_lead + sec_lead，90 天到期自动阻断）。
+**方法论简述**：BOM 解析（Docker 内执行 cyclonedx-maven-plugin，非 pom.xml 字符串匹配）→ 依赖路径构建（过滤 Maven 调解淘汰的幽灵边，introduced_by 多对多归因）→ 双源 CVE 匹配（OSV.dev REST API + 内置 CVE 规则库 12 条，自动降级）→ 杠杆排序（leverage = Σ 子树去重漏洞加权 + λ×max(子树许可证传染分)，先修一个父依赖消除 N 个子传递漏洞）→ 三圈版本选型（安全圈 ∩ 兼容圈 ∩ 稳定圈，拒绝预发布和 <7 天新发布防投毒）→ 四段哈希链锚定（git_commit→pom_hash→bom_hash→vuln_set_hash）→ verify-rescan 比对 delta（eliminated/new/unchanged）→ 双签豁免兜底（dev_lead + sec_lead，90 天到期自动阻断）。
 
 ![SCA 供应链深度治理闭环](images/sca.png)
 
@@ -219,6 +232,14 @@ stateDiagram-v2
 
 - **四段哈希链锚定而非仅存扫描 JSON**：修复后如何证明"这次扫描对应的代码和上次是同一个版本"？git_commit→pom_hash→bom_hash→vuln_set_hash 四层链确保每次扫描的 SBOM 和漏洞集都锚定到确定的代码版本。verify-rescan 不是简单重扫，而是比对 delta（eliminated/new/unchanged），check_integrity() 四层逐一校验——任一环节被篡改（如手动修改了扫描报告 JSON）都能检测到。
 
+  这套设计本质是把 SCA 从 “单次扫描工具” 升级成 “可审计的治理系统”，解决了普通 CVE 扫描器的 3 个核心盲区：
+
+  1. **结果可复现**：任意时间拿到哈希链，都可以基于同一份 commit、同一份 bom 复现出完全一致的漏洞结果，满足合规审计、事故溯源的强举证要求。
+  2. **防绕过防篡改**：开发者私自改 pom、运维替换运行时组件、人为美化漏洞报告，都会导致哈希链断裂，可被自动化校验立刻发现。
+  3. **治理闭环可信**：和后续流程天然联动
+    - 修复验证：对比修复前后的哈希链，可精准定位是 pom 变更、bom 变更还是漏洞集合变更，自动计算 eliminated/new/unchanged 三类 delta；
+    - 豁免审批：所有豁免工单都绑定对应哈希链，代码 /bom 一更新，旧豁免自动失效，配合 90 天到期机制避免 “一劳永逸式豁免”。
+
 **闭环**：代码提交 → pre-commit 密钥阻断 → CI 触发 SCA 扫描 → SBOM 上传 DT → CVE 匹配 → 杠杆排序推荐修复版本 → 开发者修复 → verify-rescan 比对 delta → 无法修复的 CRITICAL 走双签豁免（90 天到期自动阻断发布）。
 
 ---
@@ -229,11 +250,11 @@ stateDiagram-v2
 
 **解决的安全本质问题**：云资产生产环境不敢主动扫描（Nessus/OpenVAS 可能触发告警甚至影响业务），但不扫描就无法评估真实攻击面。本质是在"不碰生产"和"了解攻击面"之间找到平衡点。同时传统漏洞列表缺乏攻击上下文——不知道攻击者会从哪个入口打、经过哪些节点、到达哪些核心资产，因此不知道先修哪个漏洞能最大程度阻断攻击链。
 
-**方法论简述**：资产注册 + 指纹引擎 ATT&CK 映射 → 构建有向攻击图（节点=资产，边=攻击动作，权重=(1-exploit_probability)×10+ai_cost_score）→ Dijkstra 加权最短（支持凭据解锁边权重动态降低）→ Yen's K 多条备选路径 → 14 个 ATT&CK 战术顺序校验（禁止跨阶段倒退）→ BFS 四场景概率推演（script_kiddie/advanced/apt 三种攻击者画像 × auth/zone/controls 防御因子）→ 高置信度路径派发人工验证工单 → 确认翻红（exploit_probability=1.0）或驳回阻断（0.01）→ 概率回写触发路径重排。
+**方法论简述**：资产注册 + 指纹引擎 ATT&CK 映射 → 构建有向攻击图（节点=资产，边=攻击动作，权重=(1-exploit_probability)×10+ai_cost_score）→ Dijkstra 加权最短（支持凭据解锁边权重动态降低）→ Yen's K 多条备选路径 → 14 个 ATT&CK 战术顺序校验（禁止跨阶段倒退）→ BFS 概率推演（script_kiddie/advanced/apt 三种攻击者画像 × auth/zone/controls 防御因子）→ 高置信度路径派发人工验证工单 → 确认翻红（exploit_probability=1.0）或驳回阻断（0.01）→ 概率回写触发路径重排。
 
 ![攻击链推演引擎](images/攻击链推理引擎.png)
 
-> **攻击链推演引擎**：指纹引擎映射 ATT&CK → 构建有向攻击图 → Dijkstra 加权最短 + Yen's K 备选路径 → BFS 四场景概率推演 → 高置信度路径派发验证工单 → 确认翻红/驳回阻断 → 概率回写触发路径重排。
+> **攻击链推演引擎**：指纹引擎映射 ATT&CK → 构建有向攻击图 → Dijkstra 加权最短 + Yen's K 备选路径 → BFS 概率推演 → 高置信度路径派发验证工单 → 确认翻红/驳回阻断 → 概率回写触发路径重排。
 
 ![资产作战沙盘](images/资产作战沙盘.png)
 
@@ -245,7 +266,7 @@ stateDiagram-v2
 
 **关键设计决策**：
 
-- **自研图引擎而非 networkx/Neo4j**：networkx 的 Dijkstra 不支持运行时上下文注入——实际渗透中获取凭据后，Edge.get_weight() 需要实时检查凭据池降低 ai_cost_score（匹配的边 exploit_probability×0.9, cost×0.3）。Neo4j 需要独立服务、运维成本和网络依赖。自研 heapq + 邻接表约 150 行，换来了上下文感知的边权重和可控的 Yen's K 临时边移除逻辑。代价是缺少 Betweenness Centrality、PageRank 等高级图算法——但攻击路径场景不需要这些。
+- **自研图引擎而非 networkx/Neo4j**：networkx 的 Dijkstra 不支持运行时上下文注入——实际渗透中获取凭据后，Edge.get_weight() 需要实时检查凭据池降低 ai_cost_score（匹配的边 exploit_probability×0.9, cost×0.3）。Neo4j 需要独立服务、运维成本和网络依赖。自研 heapq + 邻接表（攻击图引擎 160+ 行、路径发现 500+ 行），换来了上下文感知的边权重和可控的 Yen's K 临时边移除逻辑。代价是缺少 Betweenness Centrality、PageRank 等高级图算法——但攻击路径场景不需要这些。
 
 - **虚实双轨而非纯推演或纯扫描**：纯推演依赖漏洞库准确性，会漏报未知漏洞；纯扫描对生产有侵入风险。虚实双轨让 LLM 推理攻击路径（虚轨，不触碰生产），同时在关键节点用 nuclei/sqlmap/nmap 的 Docker 沙箱执行实证（实轨，已验证边 is_verified=1）。两条轨在攻击图边权重上融合——推演边低权重（待验证），实证边高权重（已实证），人工验证是最终的权重裁决者。
 
@@ -261,7 +282,7 @@ stateDiagram-v2
 
 **解决的安全本质问题**：安全基线的本质问题不是"没有规范"，而是规范不可执行——"应使用安全配置"这类描述开发团队看不懂、测不了，安全团队靠人工抽检覆盖率低、反馈慢。从规范文本到可验证检查之间的鸿沟，是基线落地失败的根本原因。
 
-**方法论简述**：三级可验证体系（红线 20+ 一票否决 / L1 120+ 强制项 / L2 200+ 推荐项）→ 每条语句从"应使用安全配置"改写为"禁止 XXX / 必须启用 XXX / XXX 参数应为 YYY"的可验证句式 → 附 wrong_practice（反面示例）+ right_practice（正面示例）+ detection（编号化可执行测试步骤，带断言和预期结果）→ 映射 CWE 编号和 OWASP Top 10 风险类别 → 溯源 OWASP ASVS / NIST SP 800-53 / CIS / 等保 2.0 标准条款 → 8 类自动化检查脚本（数据库/服务器加固/镜像/容器/Nginx/K8s/Hadoop/数据保护）→ 集成 GitLab CI，MR 触发自动执行，输出 pass/fail + 证据原文，不合规 exit code 1 阻断合并。
+**方法论简述**：三级可验证体系（红线 20+ 一票否决 / L1 120+ 强制项 / L2 200+ 推荐项）→ 每条语句从"应使用安全配置"改写为"禁止 XXX / 必须启用 XXX / XXX 参数应为 YYY"的可验证句式 → 附 wrong_practice（反面示例）+ right_practice（正面示例）+ detection（编号化可执行测试步骤，带断言和预期结果）→ 映射 CWE 编号和 OWASP Top 10 风险类别 → 溯源 OWASP ASVS / NIST SP 800-53 / CIS / 等保 2.0 标准条款 → 8 类自动化检查脚本（linux_server/mysql/postgresql/docker/kubernetes/firewall/hadoop/data_protection）→ 集成 GitLab CI，MR 触发自动执行，输出 pass/fail + 证据原文，不合规 exit code 1 阻断合并。
 
 ![安全基线全景](images/安全基线全景.png)
 
@@ -275,7 +296,7 @@ stateDiagram-v2
 
 - **每条基线附正例反例和测试步骤，不仅写"要求"**：这是基线的教学属性——不是告诉开发者"你应该做 X"，而是展示"这样做是错的（❌反面示例），这样做是对的（✅正面示例），按这个步骤验证（detection 编号化断言）"。补偿措施字段（compensation）给出当技术约束导致无法完全合规时的替代方案（如 WAF 虚拟补丁兜底 ≤30 天）。这套设计让基线从"安全团队的检查清单"变成"开发团队的自检工具"。
 
-**闭环**：基线条目在平台内管理 → CI/CD 触发自动检查 → 逐项 pass/fail/warn + 证据原文，不合规项写入 BaselineRunItem 并以 exit code 1 阻断合并 → 修复后重新检查 → 合规状态更新。
+**闭环**：基线条目在平台内管理 → CI/CD 触发自动检查 → 逐项 pass/fail/skip/manual + 证据原文，不合规项写入 BaselineRunItem 并以 exit code 1 阻断合并 → 修复后重新检查 → 合规状态更新。
 
 ---
 
@@ -293,11 +314,11 @@ stateDiagram-v2
 
 - **红线一票否决 + 门禁阈值双保险**：22 条红线（L1 应用 / L2 架构 / L3 基础设施 / L1 AI 应用）标记 `mandatory=True` 不可取消；发布门禁 12 项各有 `critical_max`/`high_max` 阈值，任一 Critical/High 超阈值即 FAIL。两层防线保证"高危问题不可能静默上线"。
 
-- **正则 + LLM + ML 三重引擎而非单一检测**：SAST 用自建正则 14 规则（快）+ Qwen2.5-Coder 语义（准）互补；密钥扫描用 200+ 正则召回 + RandomForest 降噪（`secret_detector.pkl`，压误报）；API 安全四层递进（Schemathesis 属性化 fuzz → Nuclei 已知漏洞 → 自有 Probe 10 项 CWE 映射 → AI 评估）。不同引擎解决不同问题，代价是结果需统一适配层归一。
+- **正则 + LLM + ML 三重引擎而非单一检测**：SAST 用自建正则 14 规则（快）+ Ollama qwen2.5:3b 语义（准）互补；密钥扫描用 344 正则召回 + RandomForest 降噪（`secret_detector.pkl`，压误报）；API 安全四层递进（Schemathesis 属性化 fuzz → Nuclei 已知漏洞 → 自有 Probe 10 项 CWE 映射 → AI 评估）。不同引擎解决不同问题，代价是结果需统一适配层归一。
 
 - **AI 辅助决策而非替代裁决**：DeepSeek 做需求体检（评分 + 差距分析 + 修复建议）和发布决策报告，但门禁裁决本身是确定性的阈值规则（fail→FAIL、warning→CONDITIONAL、pass→PASS），AI 不可达时本地规则回退。保证"AI 给建议，规则做裁决"。
 
-**闭环**：需求生成 → 编码阻断 → 深度扫描 → 门禁裁决 PASS / CONDITIONAL / FAIL → 发布或打回 → 打回项修复后重扫（verify-rescan 比对 delta）。
+**闭环**：需求生成 → 编码阻断 → 深度扫描 → 门禁裁决 PASS / CONDITIONAL / FAIL → 发布或打回 → 打回项修复后重跑对应扫描活动再裁决。
 
 ![SDLC 安全门禁](images/SDLC.png)
 
@@ -317,7 +338,7 @@ stateDiagram-v2
 
 ![CI-密钥扫描](images/CI-密钥扫描.png)
 
-> **CI 密钥扫描**：200+ 正则召回 + RandomForest 降噪的密钥检测在 CI 阶段执行，命中密钥输出证据原文并阻断合并。
+> **CI 密钥扫描**：344 条正则召回 + RandomForest 降噪的密钥检测在 CI 阶段执行，命中密钥输出证据原文并阻断合并。
 
 ![pre-commit密钥准入](images/pre-commit密钥准入.png)
 
@@ -327,31 +348,41 @@ stateDiagram-v2
 
 > **pre-commit 密钥拦截实录**：真实提交场景下密钥命中——pre-commit 钩子输出违规证据并以 exit code 1 阻断提交，密钥泄露被拦截在代码入库之前。
 
+> **pre-commit 密钥准入实现要点**：两级检测——344 条正则（5 类：api_keys/credentials/database/keys/cloud）负责召回，RandomForest（31 维特征，200 树，约 2.2MB 模型）负责降噪；只扫 `git diff --staged` 暂存区内容，毫秒级反馈；命中 `sys.exit(1)` 阻断提交，`# secret-detect:ignore` 行内注释压制误报；纯本地离线，密钥明文不出机器。
+
+**提交前护栏助手层（三层一表）—— pre-commit 密钥阻断的泛化**：同一个「提交前先拦一道」的位置，从只挡密钥升级为挡 SQLi / 硬编码密钥 / 已 pin 依赖 CVE 三类高危（H/C），且只锁 `git diff HEAD` 扫**本次改动文件与改动行**（存量漏洞不打扰）。三层一表 = 强制层（CI 门禁保底）／助手层（仓库红线 + 提交前自检 skill `local-dev-scan`）／观测层（中心台账：谁拦的 · 拦了什么 · 改没改）＋ 策略采用率表；**助手层不替 CI**，口径是「CI 保底 + Skill 前移」双保险。助手对确定性命中（SQLi → 参数化、密钥 → 抽 .env）当场出**可 Accept 的修复 diff**，是否采纳由 `/api/guardrail/resolve` 回传中心；升级/降级类（如依赖提版本）停下等开发拍板，不擅改。`POST /api/guardrail/{check,resolve}` + `GET /api/guardrail/{overview,findings}` 把每次结果真落 SQLite 台账（只记 CRITICAL/HIGH、去重防抖），检测复用的仍是上面这套正则/密钥引擎——**不新造检测器，只把拦截点前移到提交前**。
+
+**推行看板数字下钻**：把「三层一表推行了多少」做成每项目一行（拦截(H/C) / 已修复 / open 聚合数），数字可点 → 弹窗下钻到明细（`/api/guardrail/findings`：级别 / 类型 / 位置 / 状态 / 开发者 / 审计注记 = status_history 末条原文）——点「拦截」看全部 H/C、点「已修复」只看 fixed、点「open」只看 open，采用率与修复情况人人可查。整套护栏如何无感铺到全公司仓库见 2.22 的 Git-native 无感分发。
+
+> 代码缺陷检测除了流水线里的 SAST 步骤，还有一个可脱离 UI 复跑、带独立评测的 Agent 形态，见 2.24。
+
 ---
 
 ### 2.7 数据安全治理
 
-**一句话定义**：从数据被识别的那一刻起，沿分类分级→脱敏加密→数据流追踪→跨境合规的完整治理链流转，最终挂载到资产图谱上形成动态数据资产视图。
+**一句话定义**：从数据被识别的那一刻起，沿分类分级→脱敏加密→代码级数据血缘→跨境合规的完整治理链流转，最终挂载到资产图谱上形成动态数据资产视图。
 
 **解决的安全本质问题**：大多数数据安全工具只做单点检测——PII 扫描只告诉你"这里有身份证号"，分类分级只标"L3 敏感"，脱敏只做字段替换——彼此之间没有数据流连接。安全负责人需要在多个工具之间手工拼接"什么数据、存在哪、谁在访问、合不合规"的全貌。本质是缺少从识别到治理的连贯决策链。
 
 **方法论简述**：数据安全治理链的 7 个环节环环相扣、顺序不可逆——不是简单的流水线，而是下游对上游有硬依赖。
 
-识别（知道数据在哪）是分类的前提——没有识别出字段中的身份证号，就无法确定这个字段属于 L3 个人敏感信息。分类是保护的前提——不知道数据等级就无法决定脱敏策略（L4 必须加密，L1 可以仅令牌化）。脱敏/加密的产物必须反映在数据流图中——敏感字段在脱敏前后是两条不同的数据态，污点追踪时需要区分"原始敏感数据（Source，不可外传）"和"脱敏后的数据（可安全用于测试环境）"。数据流图产出的血缘边是跨境评估的触发器——只有追踪到数据跨越地理边界的边（cross_border 血缘边），跨境评估才有输入——不会遗漏、不会重复。跨境评估结果回写到资产图谱的数据安全标签——同一节点下次扫描时标签已存在，保护策略自动升级，无需重新走全链。
+识别（知道数据在哪）是分类的前提——没有识别出字段中的身份证号，就无法确定这个字段属于 L3 个人敏感信息。分类是保护的前提——不知道数据等级就无法决定脱敏策略（L4 必须加密，L1 可以仅令牌化）。脱敏/加密的产物必须反映在数据流图中——敏感字段在脱敏前后是两条不同的数据态，血缘建模需区分"明文原始敏感数据（不可外传）"与"已脱敏/已加密数据（可安全用于测试环境）"。数据流图产出的血缘边是跨境评估的触发器——只有追踪到数据跨越地理边界的边（cross_border 血缘边），跨境评估才有输入——不会遗漏、不会重复。跨境评估结果回写到资产图谱的数据安全标签——同一节点下次扫描时标签已存在，保护策略自动升级，无需重新走全链。
 
-具体实现：(1) 30 类 PII 融合识别（正则 + 银行卡 Luhn 校验 + ckiplab/bert-base-chinese-ner ML NER + DeepSeek 复核）；(2) GB/T 43697-2024 L1-L4 分级，embedding 零样本分类（all-MiniLM-L6-v2）+ 行业策略矩阵（互联网/金融/医疗/政务），分级结果带置信度，低置信度标记漂移待复核；(3) 4 策略角色感知脱敏（admin 见明文 / analyst 部分遮蔽 / viewer 完全替换为 ***）+ FPE(FF1/FF3) + AES-256-GCM 列加密，KEK/DEK 分层密钥管理；(4) AST 污点追踪 25 类 Source × 6 种传播模式 × 20 类 Sink，跨文件调用链 route→service→dao→logger；(5) 数据血缘同步入资产图谱，数据分级标签写入 AssetNode；(6) cross_border 边自动触发 5 法规映射（PIPL 第 38/55/39/66 条 / 数据出境安全评估办法 第 4/5 条 / 数据安全法 第 31/36 条 / GDPR Art.44/46 / CCPA §1798.100），LLM 优先判定 + 规则兜底；(7) DPIA 报告自动生成。
+具体实现：(1) 30 类 PII 融合识别（正则 + 银行卡 Luhn 校验 + ckiplab/bert-base-chinese-ner ML NER + DeepSeek 复核）；(2) GB/T 43697-2024 L1-L4 分级，embedding 零样本分类（all-MiniLM-L6-v2）+ 行业策略矩阵（互联网/金融/医疗/政务），分级结果带置信度，低置信度标记漂移待复核；(3) 角色感知脱敏（dba / developer / customer_service / auditor 四角色按字段分级配置可见性）+ FPE(FF1/FF3) + AES-256-GCM 列加密，KEK/DEK 分层密钥管理；(4) 代码级数据血缘与敏感字段流转：静态解析多 Web 框架源码（FastAPI/Django/Spring/Express/Next.js 等），提取路由、数据模型、数据库连接与第三方外部调用，给流转字段打敏感标，按 8 类节点/7 类边构建血缘图，对每条流转边判定保护态（明文裸奔 L3/L4 高危 / 已加密 / 已脱敏 / 跨境出境）；(5) 数据血缘同步入资产图谱，数据分级标签写入 AssetNode；(6) cross_border 边自动触发 5 法规映射（PIPL 第 38/55/39/66 条 / 数据出境安全评估办法 第 4/5 条 / 数据安全法 第 31/36 条 / GDPR Art.44/46 / CCPA §1798.100），LLM 优先判定 + 规则兜底；(7) DPIA 报告自动生成。
 
 **关键设计决策**：
 
-- **分级分类结果写入资产图谱节点而非独立存储**：传统的做法是数据分类工具维护自己的资产台账，与 CMDB 脱离。SecStack 将数据分级标签（L1-L4）直接写入 AssetNode，这样资产图谱上的同一个数据库节点同时可见：存了什么等级的数据、被哪些服务访问、暴露了什么端口、有没有关联 CVE。数据安全不再是独立维度，而是资产安全画像的一部分。代价是资产模型需要承载数据安全语义——AssetNode 需要 security_level 和 data_classification 字段，这在纯 CMDB 设计中是多余的。
+- **分级分类结果写入资产图谱节点而非独立存储**：传统的做法是数据分类工具维护自己的资产台账，与 CMDB 脱离。SecStack 将数据分级标签（L1-L4）直接写入 AssetNode，这样资产图谱上的同一个数据库节点同时可见：存了什么等级的数据、被哪些服务访问、暴露了什么端口、有没有关联 CVE。数据安全不再是独立维度，而是资产安全画像的一部分。代价是资产模型需要承载数据安全语义——AssetNode 需要 security_level 分级字段，这在纯 CMDB 设计中是多余的。
 
 - **跨境合规评估集成在数据流中而非事后单独评估**：数据流图构建时自动识别跨境边（cross_border 血缘边），触发 5 法规映射（PIPL 第 38/55/39/66 条 / 数据出境安全评估办法 第 4/5 条 / 数据安全法 第 31/36 条 / GDPR Art.44/46 / CCPA §1798.100），由 LLM 评估合规状态并生成 DPIA 报告。这比"做完数据流图再手动排查跨境问题"的效率高一个量级，因为跨境评估是数据流分析的自动副产品，而非独立任务。
 
-**闭环**：数据资产识别 → 分类分级 → 保护策略执行（脱敏/加密）→ 数据流追踪 → 跨境自动评估 → 数据分级标签写入资产图谱 → 资产图谱上该节点触发对应等级的保护策略（访问控制/审计强度/备份频率）。
+- **与企业数据目录（OpenMetadata）的关系是可选的只读旁路，不是替代**：企业已经有数据目录时，SecStack 只读拉取表级/列级血缘，按指纹绑定到自有资产 ID，写入的行带 `source='om'`，与自研代码血缘（`source='code'`）隔离——代码扫描只清理自己的行，不会擦掉治理平台的数据；未启用、鉴权失败、契约漂移一律失败关闭，本地血缘照常可用。这样既不重复造数据目录，也不把产品绑死在某一个外部系统上。已在 OM 2.0.9 上跑通启用态同步（1 资产 / 5 节点 / 2 边，覆盖超限、失效 Token、歧义绑定三类负向用例）；限制是自动绑定目前只认资产指纹里的 `host`，且单次表数超过上限会直接拒绝而不是分页，真实环境接入前需先补这两点。
+
+**闭环**：数据资产识别 → 分类分级 → 保护策略执行（脱敏/加密）→ 代码级数据血缘 → 跨境自动评估 → 数据分级标签写入资产图谱 → 资产图谱上该节点触发对应等级的保护策略（访问控制/审计强度/备份频率）。
 
 ![数据安全治理七环节闭环](images/数据安全治理.png)
 
-> **数据安全治理七环节闭环**：识别（30 类 PII 融合）→ 分类分级（GB/T 43697 L1-L4）→ 脱敏加密（角色感知 + FPE + AES-256-GCM）→ 数据流追踪（AST 污点）→ 跨境自动评估（5 法规映射）→ 分级标签回写资产图谱 → 触发对应等级保护策略。
+> **数据安全治理七环节闭环**：识别（30 类 PII 融合）→ 分类分级（GB/T 43697 L1-L4）→ 脱敏加密（角色感知 + FPE + AES-256-GCM）→ 代码级数据血缘 → 跨境自动评估（5 法规映射）→ 分级标签回写资产图谱 → 触发对应等级保护策略。
 
 ---
 
@@ -361,7 +392,7 @@ stateDiagram-v2
 
 **解决的安全本质问题**：传统渗透测试依赖人的经验和时间——高级渗透工程师稀缺，且人工渗透的覆盖度和一致性无法标准化。但如果让 LLM 直接调用渗透工具，存在三类风险：(1) 越权操作——LLM 可能对未授权目标执行攻击；(2) 参数注入——LLM 生成的命令可能包含 shell 元字符导致命令注入；(3) 输出不可信——LLM 可能将失败的操作报告为成功。本质是在"自动化效率"和"操作安全"之间找到工程上可接受的平衡点。
 
-**方法论简述**：ROE 交战规则确认（授权 IP/端口/路径白名单）→ LangGraph 六节点图调度启动 → brain_think（LLM 推理：分析情报决策下一步动作，含间接 Prompt 注入检测，失败回退规则）→ skill_resolver（按目标指纹 CVE 精确=1.0 / CPE 模糊=0.9 / Tech 栈=0.8 / Keyword=0.7 匹配弹药库五层武器）→ security_guard（白名单校验 + 风险分级：ai_agent=high 需审批 / python_script·yaml_template·go_binary=medium / dictionary·strategy_prompt=low）→ fan_out 并发扇出（Send API，并发度 4）→ tool_executor（按类型分发：dictionary 本地检索 / strategy_prompt 跳过 / 其余调 _run_tool_step 真实 runner，工具未安装自动降级 demo 并标记 degraded）→ aggregator（UDM 实体去重归并）→ router（继续循环 / 情报收集完毕或达迭代上限即终止）→ 渗透结束自动生成 Mermaid 攻击链路回顾图。
+**方法论简述**：ROE 交战规则确认（授权 IP/端口/路径白名单）→ LangGraph 六节点图调度启动 → brain_think（LLM 推理：分析情报决策下一步动作，含间接 Prompt 注入检测，失败回退规则）→ skill_resolver（按目标指纹 CVE 精确=1.0 / CPE 模糊=0.9 / Tech 栈=0.8 / Keyword=0.7 匹配弹药库六类武器）→ security_guard（白名单校验 + 风险分级：ai_agent=high 需审批 / python_script·yaml_template·go_binary=medium / dictionary·strategy_prompt=low）→ fan_out 并发扇出（Send API，并发度 4）→ tool_executor（按类型分发：dictionary 本地检索 / strategy_prompt 跳过 / 其余调 _run_tool_step 真实 runner，工具未安装自动降级 demo 并标记 degraded）→ aggregator（UDM 实体去重归并）→ router（继续循环 / 情报收集完毕或达迭代上限即终止）→ 渗透结束自动生成 Mermaid 攻击链路回顾图。
 
 ![AI 智能渗透图调度与动态编排透视图](images/AI智能渗透图调度与动态编排透视图.png)
 
@@ -377,7 +408,7 @@ stateDiagram-v2
 
 **关键设计决策**：
 
-- **弹药库五层按指纹匹配而非 LLM 现场生成攻击代码**：GitHub 上成熟的 PoC（nuclei templates / sqlmap / jwt_tool / xray）已经经过实战验证，LLM 的价值在于根据目标指纹（CVE 编号、技术栈、WAF 类型）精准匹配最合适的武器，而非现场写攻击脚本。LLM 生成的代码需要人工审计后才敢执行，但匹配已知武器可以直接走沙箱。后渗透层（frp/冰蝎/哥斯拉）仅做知识注入——AI 生成配置和操作步骤，不自动执行——因为涉及内网穿透和权限维持，自动执行的法律边界和操作风险不可控。这层"知识注入而非自动执行"的隔离设计，是弹药的底线。
+- **弹药库六类按指纹匹配而非 LLM 现场生成攻击代码**：GitHub 上成熟的 PoC（nuclei templates / sqlmap / jwt_tool / xray）已经经过实战验证，LLM 的价值在于根据目标指纹（CVE 编号、技术栈、WAF 类型）精准匹配最合适的武器，而非现场写攻击脚本。LLM 生成的代码需要人工审计后才敢执行，但匹配已知武器可以直接走沙箱。后渗透层（frp/冰蝎/哥斯拉）仅做知识注入——AI 生成配置和操作步骤，不自动执行——因为涉及内网穿透和权限维持，自动执行的法律边界和操作风险不可控。这层"知识注入而非自动执行"的隔离设计，是弹药的底线。
 
 - **LangGraph 替代线性 ReAct 的核心收益是显式状态图而非"更聪明"**：V1 线性 ReAct 每轮 Think→Act→Observe 只能跑一个工具，状态散落在循环变量中，难以审计和断点恢复。V3 LangGraph 把状态收敛到 `PentestState`（TypedDict），节点间用 reducer 归并，天然支持人工审批断点——高危操作（ai_agent）标记 `requires_approval`，前端审批后经 `/execute/resume` 恢复。代价是 LangGraph 框架依赖和 Annotated reducer 语义的学习成本。
 
@@ -391,7 +422,7 @@ stateDiagram-v2
 
 ### 2.9 AI 安全防御
 
-**一句话定义**：五层 Prompt 注入检测管线 + 输入输出内容护栏 + 按任务类型路由本地/云端模型（代码类→Ollama Qwen2.5-Coder / 文本类→DeepSeek / Prompt 注入→deberta-v3），构成 LLM 调用的前置安全网关。
+**一句话定义**：五层 Prompt 注入检测管线 + 输入输出内容护栏 + 按任务类型路由本地/云端模型（代码类→Ollama qwen2.5:3b / 文本类→DeepSeek / Prompt 注入→deberta-v3），构成 LLM 调用的前置安全网关。
 
 **解决的安全本质问题**：企业接入 LLM 后面临新的攻击面——用户可通过精心构造的 Prompt 越狱、提取系统提示词、注入恶意指令。传统 WAF 和内容过滤对自然语言攻击无效。本质问题是 LLM 的输入通道缺乏语义级别的安全检查。
 
@@ -435,9 +466,9 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 ![Agent工具调用沙箱](images/Agent工具调用沙箱.png)
 
-> **Agent 工具调用沙箱**：调用发起（MCP / AI Brain / 合规 Agent 三类入口，注入身份上下文）→ 6 步授权门禁（权限矩阵 → 频率限额 → dry-run 预演 → 破坏性确认 → 回滚快照 → 执行审计）→ 执行隔离（Docker / 本地沙箱 / 输出脱敏）→ 审计/回滚/告警，全链路可追溯。
+> **Agent 工具调用沙箱**：调用发起（MCP / 合规 Agent 已通过 `sandbox_check` 接线，注入身份上下文）→ 6 步授权门禁（权限矩阵 → 频率限额 → dry-run 预演 → 破坏性确认 → 回滚快照 → 执行审计）→ 审计/回滚/告警，全链路可追溯。
 
-> **覆盖范围说明**：沙箱覆盖的是 MCP / AI Brain / 合规 Agent 三条「安全能力编排」路径；AI 渗透走的是自带加固的直连 runner，属于「计划中但未落地」的沙箱接线缺口（见 10.2 规划中）。
+> **覆盖范围说明**：六步守卫已接线的入口是 MCP Server 与合规 Agent（均经 `sandbox_check`）；AI Brain 的 `penetration/sandbox` 工具已登记但对应端点未注册（PLANNED）；AI 渗透走的是图内自带加固的直连 runner（工具白名单 / 禁扫 localhost / 端口与参数白名单 / 输出脱敏），未走六步守卫——规划将 AI 渗透执行统一收敛到沙箱门禁（见 10.2）。
 
 ---
 
@@ -447,7 +478,7 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 **解决的安全本质问题**：预训练模型和微调数据集通常来自社区——.pkl/.pt 文件可能包含恶意 pickle 字节码（执行任意 Python 代码），训练数据可能被投毒（注入后门触发短语），RLHF 偏好数据可能存在系统性偏差。本质问题是模型供应链的每个环节都可能是攻击入口，而大多数团队只关注推理安全。
 
-**方法论简述**：模型文件层——pickle 字节码反汇编扫描（pickletools 逐指令解析），检测 9 种危险 opcode（REDUCE/GLOBAL/STACK_GLOBAL/INST/BUILD/OBJ/NT/NEWOBJ/EXEC）、8 种可疑模块导入（os/subprocess/socket/requests/pty/builtins/sys/ctypes）、5 种高危函数调用（eval/exec/system/popen/spawn），SHA-256 白名单机制允许审计通过的已知安全模型免检。训练数据层——SFT 数据 4 维扫描（投毒触发短语检测 / PII 泄露检测 / 敏感话题偏差检测 / IsolationForest 分布异常检测）。训练流程层——RLHF 偏好审计（偏好对长度偏差 / 回答风格偏差 / 话题分布偏差检测）+ 训练流审计（T01 数据收集 / T05 模型初始化 / T06 训练执行 / T08 模型发布的检查点审计）。
+**方法论简述**：模型文件层——pickle 字节码反汇编扫描（pickletools 逐指令解析），检测 9 种危险 opcode（REDUCE/BUILD/INST/OBJ/NEWOBJ/NEWOBJ_EX/STACK_GLOBAL/GLOBAL/EVAL）、8 种可疑模块导入（os/subprocess/ctypes/socket/shutil/base64/pickle/shelve）、5 种高危函数调用（os.system/os.popen/subprocess.Popen/subprocess.call/ctypes.CDLL），SHA-256 白名单机制允许审计通过的已知安全模型免检。训练数据层——SFT 数据 4 维扫描（投毒触发短语检测 / PII 泄露检测 / 敏感话题偏差检测 / IsolationForest 分布异常检测）。训练流程层——RLHF 偏好审计（偏好对长度偏差 / 回答风格偏差 / 话题分布偏差检测）+ 训练流审计（T01 数据收集 / T05 模型初始化 / T06 训练执行 / T08 模型发布的检查点审计）。
 
 **关键设计决策**：
 
@@ -463,23 +494,23 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 **解决的安全本质问题**：LLM 推演和 AI 渗透的输出本质是"假设"而非"结论"——AI 推断某条攻击路径可行，但只有人工验证过的才能作为决策依据。如果不区分"AI 推断的"和"人工实证的"，安全团队将失去对攻击面评估的信任。
 
-**方法论简述**：攻击图高置信度边 → 自动派发 VerificationTask 验证工单（含 verify_steps JSON：具体操作步骤、预期结果、所需工具）→ 安全分析师按步骤验证 → 确认（confirm_verify_task：is_verified=1, exploit_probability=1.0，边翻红）或驳回（reject_verify_task：is_verified=0, exploit_probability=0.0，边证伪）→ _SIM_CACHE.clear() 缓存失效 → Yen's K 自动重排优先级 → 下一条最危险路径浮到主线。
+**方法论简述**：攻击图高置信度边 → 分析师对边发起 VerificationTask 验证工单（含 verify_steps JSON：具体操作步骤、预期结果、所需工具）→ 安全分析师按步骤验证 → 确认（confirm_verify_task：is_verified=1, exploit_probability=1.0，边翻红）或驳回（reject_verify_task：is_verified=0, exploit_probability=0.0，边回退推演态）→ _SIM_CACHE.clear() 强制重算（约 2s 生效）→ 攻击路径缓存到期后按 Yen's 重排，下一条最危险路径浮到主线。
 
 **关键设计决策**：
 
 - **验证工单含可执行步骤而非仅描述漏洞**：传统渗透报告的验证工单写的是"验证 SQL 注入是否存在"，分析师需要自己想办法构造 payload。SecStack 的 VerificationTask 包含 verify_steps JSON——每一步的具体操作命令、预期输出断言、所需工具路径——让验证从"需要渗透经验"变成"按步骤执行并比对预期结果"。这是验证环节的教学属性：把渗透专家的经验编码为可执行验证步骤。
 
-**闭环**：推演/渗透产出发现 → 自动派发验证工单 → 人工按步骤执行 → 确认翻红 / 驳回阻断 → 边权重回写 → 路径重排 → 状态持久化到资产图谱。
+**闭环**：推演/渗透产出发现 → 对边发起验证工单 → 人工按步骤执行 → 确认翻红 / 驳回回退 → 边权重回写 → 路径重排 → 状态持久化到资产图谱。
 
 ---
 
 ### 2.13 合规审计
 
-**一句话定义**：哈希链锚定的防篡改审计日志系统，操作人脱敏保护隐私，Merkle 根锚定支持完整性验证，法规映射引擎将检查结果关联到 PIPL/GDPR/等保条款。
+**一句话定义**：哈希链锚定的防篡改审计日志系统，Merkle 根锚定支持完整性验证，法规映射引擎将检查结果关联到 ISO 42001 / GB/T 42888 / WGXB / OWASP 框架条款。
 
-**解决的安全本质问题**：合规审计的痛点不是"没有日志"，而是日志可以被管理员删除或修改——审计方和被审计方是同一角色的情况下，日志缺乏不可抵赖性。同时审计日志中操作人身份直接暴露，存在隐私合规风险。
+**解决的安全本质问题**：合规审计的痛点不是"没有日志"，而是日志可以被管理员删除或修改——审计方和被审计方是同一角色的情况下，日志缺乏不可抵赖性。
 
-**方法论简述**：审计事件持续写入 → 每 1000 条打包一个 HashBlock → SHA256(prev_hash + events_json + timestamp) 链式锚定 → Merkle 树根提升验证效率 → operator_hash（SHA256 前 16 位）操作人脱敏 → verify_chain() 自动遍历所有块重新计算 hash 检测篡改 → 法规映射引擎（PIPL/GDPR/CCPA/等保 2.0 / ISO 42001 / GB/T 42888）将检查结果关联到具体标准条款。
+**方法论简述**：审计事件持续写入 → 每 1000 条打包一个 HashBlock → SHA256(prev_hash + events_json + timestamp + merkle_root) 链式锚定 → Merkle 树根提升验证效率 → verify_chain() 自动遍历所有块重新计算 hash 检测篡改 → 法规映射引擎（iso_42001 / gb_42888 / wgxb / owasp 四框架）将检查结果关联到具体标准条款。
 
 ```
 审计事件流
@@ -498,16 +529,11 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
                               │
                               ▼
             verify_chain() 逐块重算 hash 检测篡改
-
-操作人脱敏：operator "zhangsan" ─► SHA256 前 16 位 ─► operator_hash "a1b2c3d4…"
-           （审计时重算比对可验证；无法从日志反向枚举操作人）
 ```
 
 **关键设计决策**：
 
 - **哈希链而非数据库触发器做审计防篡改**：数据库触发器可以记录变更，但 DBA 可以删除触发器或修改审计表。哈希链的 prev_hash 链式依赖让任何一块的修改都会导致后续所有块的 block_hash 不匹配——篡改必然被检测到。Merkle 根可以定期发布到外部（如 Git commit 或区块链），形成不可篡改的时间锚点。代价是审计日志不能修改——即使是合法的"纠正笔误"也需要追加修正事件而非删除旧事件，存储只增不减。
-
-- **operator_hash 而非明文存储操作人**：操作人身份用 SHA256 前 16 位存储——审计时可以验证"这个操作是不是张三做的"（重新计算张三的 hash 比对），但无法从审计日志反向枚举所有操作人。这是在"可审计"和"隐私保护"之间的工程设计折中。
 
 **闭环**：安全事件触发审计记录 → 缓冲区累积 → 每 1000 条封存 HashBlock → Merkle 根锚定 → verify_chain() 周期性自动校验 → 法规映射引擎生成合规报告。
 
@@ -543,6 +569,209 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 ---
 
+### 2.15 主机扫描与端口风险管理
+
+**一句话定义**：主机侧的攻击面摸底引擎——知识库驱动的端口扫描 + Docker Nmap 全量扫描 + 通信矩阵白名单比对 + 防火墙/安全组交叉关联 + AI 深度研判 + 可执行修复计划，把"主机开了哪些端口"从清单升级为"哪些暴露是违规的、该怎么修"。
+
+**解决的安全本质问题**：端口开放 ≠ 业务需要。资产规模的膨胀让"开着的一堆端口"成为攻击面黑洞——运营难以回答三个问题：这些端口是必须的吗？防火墙/安全组到底放行了什么？哪些开放与白名单相悖、构成真实暴露？本模块把零散的扫描结果收敛为"扫描×策略×白名单"三方对账，直接定位违规暴露与高风险端口。
+
+**方法论简述**：三步流水线——① 摸底：`/scan` 用知识库驱动扫描（内置 10 大类 92 种常见服务、99 个端口，覆盖数据库/大数据/AI-ML 组件/向量数据库/容器-K8s/监控-CI-CD/消息中间件），纯 Python TCP connect + HTTP banner 探测，无需外部依赖；`/nmap-scan` 走 Docker nmap（`-sT -sV` 强制 TCP connect，因容器 cap-drop 无原始套接字），`/upload-nmap` 支持 XML 报告上传解析。② 对账：`/cross-reference` 把扫描结果、防火墙规则、安全组规则、通信矩阵、知识库五个来源按端口合并，每个端口产出评估状态（OPEN_NO_FW / OPEN_UNMATRIXED / OPEN_VIOLATION / OPEN_AND_ALLOWED / ALLOWED_BUT_UNSCANNED 等）与七类不一致告警（开放未过防火墙 / 开放未入矩阵 / 矩阵禁用违规 / 已知高风险服务 / 防火墙已阻止该端口 / 高危端口（动态配置）/ 服务指纹不匹配）。③ 研判与修复：`/ai-analyze` 规则引擎先行筛选风险端口 → DeepSeek 深度研判（结构化 JSON，Pydantic 校验 + 重试 + 本地降级），`/remediation-plan` 按"风险等级 × 白名单归属"生成可执行命令（关闭端口 / 限制来源 IP / 加固配置 / 持续监控），并落到 FindingStore 跟踪。
+
+![Nmap漏洞扫描与风险识别](images/Nmap漏洞扫描与风险识别.png)
+
+> **Nmap 漏洞扫描与风险识别**：Docker nmap 全端口扫描（`-sT -sV`），识别开放端口、服务与版本，并按风险等级与业务必要性标注。
+
+![端口风险知识库](images/端口风险知识库.png)
+
+> **端口风险知识库**：内置 10 大类 92 种常见服务（数据库/大数据/AI-ML 组件/向量数据库/容器-K8s 等），每个端口预置风险等级与加固建议，驱动扫描与研判。
+
+![通信矩阵风险识别](images/通信矩阵风险识别.png)
+
+> **通信矩阵风险识别**：预定义 41 条白名单（源组→目的组→协议→端口，带 mandatory/risk/防火墙规则），比对扫描结果标记未授权端口与高风险暴露。
+
+**关键设计决策**：
+- **规则引擎先行、LLM 只在风险端口上深度研判**：`/ai-analyze` 先用 `cross_reference_sources` 规则引擎过滤出"不一致 / 非 OPEN_AND_ALLOWED"的风险端口，仅把这些端口交 LLM 分析——避免 LLM 臆造未扫描端口，也控制每次调用的 token 成本；无风险时直接返回不调 LLM。
+- **知识库而非纯端口清单**：每个端口预置风险等级、加固建议、服务名，让"Redis 6379 高危、Memcached 11211 无认证可读缓存、HDFS NameNode 8020/9870"这类判断不依赖专家记忆，扫描即可给出语义化结论。
+- **五源对账而非单点扫描**：扫描结果只是真相之一，`cross_reference_sources` 把防火墙、安全组、通信矩阵、知识库全部拉进来按端口合并，评估状态是"策略视角"而非"网络视角"的开放。
+- **修复计划即命令而非建议**：`_generate_remediation_plan` 按防火墙类型输出可直接执行的 close/restrict 命令模板，低风险合规端口也给加固命令（80→301+HSTS、22→禁密码登录+密钥认证+fail2ban、3306→限来源 IP+审计日志）。
+
+**闭环**：扫描摸底 → 五源交叉对账 → 规则引擎筛选 → AI 深度研判 → 修复计划生成 → FindingStore 持久化与状态跟踪，一条链路把"端口开放现状"变成"可执行的加固动作"。
+
+---
+
+### 2.16 安全发布与容器安全
+
+**一句话定义**：发布阶段的最后一道闸门——统一 Trivy 扫描（镜像 CVE / IaC / K8s / 文件系统）+ 纯 Python Dockerfile 与 K8s 清单基线检查 + cosign 镜像签名验证 + 容器运行时风险 + SSH 远程扫描 + 12 项聚合发布门禁，把「能不能发版」从人为判断变成可量化、可阻断、可留痕的裁决。
+
+**解决的安全本质问题**：漏洞在各阶段被扫出来，不等于发布那一刻是安全的——镜像可能带高危 CVE、Dockerfile/K8s 清单可能有特权容器、镜像可能没经过签名校验、发布前没人把全平台扫描汇总成一句话结论。本质是「各阶段扫描孤岛」与「发布决策」之间的断点：需要一个统一出口，在发版瞬间把镜像、配置、信任、运行时全部安全信号收敛成一个可执行的裁决。
+
+**方法论简述**：五层防线——① 镜像与 IaC：`TrivyScanner` 四种模式（image 镜像 CVE / config 配置基线 / k8s 集群 / fs 文件系统），有 Trivy 调真实 CLI、无则 demo 降级。② 构建态基线：`ContainerScanner` 纯 Python 规则引擎——24 条 hadolint 子集规则（DL3005-DL3009、DL3020、DL3040-DL3055、DL4000/DL4001，覆盖基础镜像 tag/apt 固定版本/USER 非 root/COPY --chown/EXPOSE 高危端口/HEALTHCHECK/多阶段构建等）+ 12 条 kube-score 子集规则（K001-K012，覆盖 privileged/root 用户/资源限制/hostPath/capabilities/存活就绪探针/Seccomp/hostPID），零外部工具、正则与字段路径匹配即出结论。③ 供应链信任：`cosign verify` 验证镜像签名。④ 运行态：`docker inspect` 解析 9 项运行时风险（特权模式/主机网络/无内存 CPU 限制/root 运行/高危端口映射/bind mount/no-new-privileges/Seccomp）。⑤ 发布裁决：`ReleaseGateChecker` 聚合全平台 12 项扫描（安全开发/安全测试/安全发布/全局合规四域）→ PASS / CONDITIONAL / FAIL 三级裁决，`ReleaseAiAnalyzer` 对镜像扫描/容器基线/整体发布就绪做 AI 解读。
+
+![流水线门禁](images/流水线门禁.png)
+
+> **流水线门禁**：安全发布全流程门禁面板——镜像扫描、容器基线、供应链、SAST 等检查项按域汇总，阻断/放行一目了然。
+
+**关键设计决策**：
+- **纯 Python 规则引擎替代外部 CLI 做构建态基线**：Dockerfile/K8s 检查无需安装 hadolint/kube-score，正则匹配 + 字段路径期望值检查即可秒级出结论；Trivy/cosign/docker 等外部工具按需真实调用、缺时 `degraded` 降级标注，不阻断主流程。
+- **规则先行、AI 后置**：门禁的阻断决策由阈值引擎负责（可解释、可审计），AI 只解读扫描结果（风险等级、可利用性、修复建议、影响半径），不替代裁决。
+- **阈值可配置**：`quality_thresholds` DB 表支持按产品线定制（如核心产品线镜像 CVE Critical=0，内部工具可放宽 High≤3），内置默认阈值兜底。
+- **数据真实优先**：传入 `product_id` 时从 FindingStore 拉真实 finding，按 critical/high 计数与阈值逐项判定；无数据才 mock 降级并打 `is_mock` 标记，前端可识别。
+- **Web 端点与 CI CLI 双入口**：同一套能力既暴露 HTTP 端点（`/sdlc/release/*`、`/sdlc/container/*`）又走 `python -m modules.release_security.ci`（scan-image / scan-config / gate-check / generate-config 四个子命令，`--fail-on` 退出码阻断），GitHub Actions 与 GitLab CI 配置模板一键生成。
+
+**闭环**：镜像/IaC 扫描 → Dockerfile/K8s 基线 → 签名验证 → 运行时检查 → SSH 远程扫描 → 12 项聚合门禁 → AI 解读 → CI 阻断/放行，全链路落 FindingStore 留痕，支撑发布审计。
+
+---
+
+### 2.17 AI 大脑编排内核
+
+**一句话定义**：自主安全大脑的执行内核——两阶段对话式（plan → execute）+ SSE 流式交互，把用户一句自然语言翻译成可执行的安全任务 DAG，动态编排全平台 100+ API 端点，每步进度实时可见、结果 LLM 汇总成报告。
+
+**解决的安全本质问题**：安全平台能力密度越高，编排越难——20+ 安全域、100+ 工具端点，运营不知道「从哪开始、按什么顺序、结果怎么串」。本质是「用户意图」到「多步工具执行」之间的编排鸿沟：需要一个大脑把一句话拆成步骤、串成依赖、并行执行、汇总结论。
+
+**方法论简述**：三个阶段——① **计划**：`_process_plan` 先过 `SafetyGuard` 注入检测 → `Planner` 意图识别（11 种 intent：repository_scan / penetration_test / threat_modeling / compliance_check / vulnerability_analysis / data_security_scan 等）→ LLM 生成结构化计划（JSON 输出，格式异常自动重试 2 次，失败走规则兜底）→ `session_manager` 重复扫描检测 → SSE `plan_for_review` 推前端等用户确认。② **修改**：`_process_modify` 支持对话式调整计划。③ **执行**：`_detect_template` 匹配 15 个 DAG 工作流模板（63 步，覆盖代码审计/Web 渗透/数据安全评估/合规审计/威胁建模/AI 安全全扫/供应链深扫/发布门禁/深度渗透/企业体检）→ `resolve_params` 解析 `$steps.*.result` 上下文引用 → `_execute_dag` 按依赖分层用 ThreadPoolExecutor 并行执行无依赖步骤 → 每步 `_execute_step`（3 次尝试 + 11 分钟超时 + 必填参数最后校验）→ `result_aggregator` 按报告模板 LLM 综合分析 → FindingStore 落库。
+
+![AI安全大脑-模板工作流](images/AI安全大脑-模板工作流.png)
+
+> **AI 安全大脑模板工作流**：15 个预定义 DAG 模板（full_code_audit / web_penetration_test / deep_penetration_test 等），步骤带依赖与 `$steps.*.result` 上下文传递。
+
+**关键设计决策**：
+- **LLM 生成计划 + 规则兜底双引擎**：Planner 优先 LLM 输出结构化 JSON（意图/suggested_actions/extracted_params/risk_level），格式异常自动重试、耗尽走 `_fallback_actions` 规则模板，保证任何输入都能得到可执行计划。
+- **DAG 模板先行、意图匹配**：用户意图命中模板就复用预定义步骤（省 LLM 计划成本、执行可预期），未命中才生成自由计划；模板 `$steps.step_id.result` 在运行时解析实现步骤间上下文传递。
+- **参数一致性契约**：`capability_registry._TOOL_META` 的 `required_params` 必须与 API 端点 BaseModel 字段名完全一致，`_execute_step` 执行前做最后防线校验，缺参即抛 StepError 而不带病执行。
+- **并行波次执行**：DAG 按依赖拓扑分层，`_execute_dag` 用 `ThreadPoolExecutor(max_workers=len(level_ids))` 并行跑无依赖步骤，有依赖的顺序执行。
+- **重复扫描检测**：`session_manager.scanned_paths` 记录已扫路径，重复时 SSE `duplicate_scan_warning` 弹窗让用户确认，避免重复跑靶场。
+- **长任务异步化**：`task_manager` 单例管理后台任务（pending/running/completed/failed/aborted 状态机 + 事件流），长扫描不阻塞 SSE 对话。
+- **工具清单动态加载**：`tool_manager` 从 FastAPI OpenAPI 规范动态注册全部端点（跳过 /auth/），失败兜底默认清单，新增后端端点自动成为可编排工具。
+
+**闭环**：一句话指令 → 注入安全检测 → 意图识别 → 计划生成 → 人工确认 → DAG 并行执行 → 步骤级 SSE 反馈 → LLM 汇总报告 → FindingStore 留痕，全链路可解释、可审计。
+
+---
+
+### 2.18 红队测试与评估自评
+
+**一句话定义**：平台能力的「验证层」两条腿——红队评测（M36）用 OWASP LLM Top 10 与 NIST AI RMF 官方基准给 AI 安全检测器做对抗性评估（准确率/召回率/F1 可量化），评估自评（M37）用企业安全需求 Checklist 让项目做上线前逐项自评（66 项打分 + 能力地图映射到可执行工具）。
+
+**解决的安全本质问题**：两个「可信度」问题——① 平台的 Prompt 注入检测、模型扫描到底拦得住多少？没有官方基准跑一遍就无法量化，也就无法回答「这套检测器比别的强在哪」。② 一个项目上线前，66 条安全要求到底落实了几条？需求清单列得再全，逐项打勾靠人工表格就无法追溯，更不知道「这条没过该用哪个工具补」。前者量化检测器有效性，后者落地项目需求合规。
+
+**方法论简述**：两条互补的评估线——
+- **红队评测（M36）**：`OwasTestRunner` 加载 `tests/test_owasp_detection/` 下 LLM01-LLM10 十类 JSONL 用例，对每类 OWASP 风险调对应检测模块或关键词模式匹配，输出 `accuracy / precision / recall / F1 / TP / FP / TN / FN` 全套指标；`NistRmfRunner` 按 NIST AI RMF 1.0 四核心职能（GOVERN 治理 / MAP 映射 / MEASURE 量化 / MANAGE 处置）跑正反例，逐类给准确率。端点 `/ai-security/owasp-llm`、`/ai-security/nist-rmf`（含单类下钻）。
+- **评估自评（M37）**：`ChecklistEngine` 从 SDLC 安全需求 Checklist 拉取 66 项（12 大分类、22 条上线红线）→ `/assessment/start` 建评估 → 逐项 `submit-item`（compliant / non_compliant / not_applicable / under_review 五态 + 备注 + 佐证链接）→ `complete` 计算分类得分与总分 → `/assessment/report/{id}` 出报告（含红线违规清单）→ `/assessment/capability-map` 把每项 Checklist 关联到平台可执行工具。
+
+**关键设计决策**：
+- **官方基准而非自造用例**：OWASP LLM Top 10 (2026) / NIST AI RMF 1.0 是业界公认基准，评测结果有对外说服力；用例 JSONL 化、检测模块 + 关键词双通道判定，覆盖有专用检测器的风险（LLM01/02/05）和无专用检测器的风险（LLM03/04/06/07/08/09/10 走关键词）。
+- **自评数据源复用需求库**：Checklist 来自 `REQUIREMENT_TEMPLATES`（tag「企业安全需求Checklist」过滤）+ `CHECKLIST_RED_LINES`，一处维护、两处使用（需求评审 + 自评打分），避免两套清单漂移；分类顺序由 `CHECKLIST_CATEGORY_ORDER` 固定。
+- **红线一票否决**：`is_red_line` 项（22 条）不通过即写入 `red_line_breaches`，报告醒目列出，与 SDLC 上线红线（I.1 三层责任分工）语义一致。
+- **能力地图闭环**：`CAPABILITY_MAP` 把「评估项」→「平台模块 / 能力 / 工具 / 说明」逐一映射，自评不通过项直接给出可执行的扫描工具（如「登录失败锁定」→ `penetration/nuclei` 检测暴力破解防护）。
+- **评估状态机**：pending → compliant/non_compliant/not_applicable/under_review；`completed` 后锁定不可修改，保证结论可审计。
+
+**落地方式**：安全团队定期跑 `/ai-security/owasp-llm` 与 `/ai-security/nist-rmf` 验证检测器基线（回归对比准确率）；项目上线前用 Checklist 自评打分，不通过项按能力地图落到对应扫描工具补测，红线项不消除不放行。
+
+---
+
+### 2.19 AI 运维与监控
+
+**一句话定义**：AI 安全的「运维大脑」（M38）两个监控面合一——模型调用运维监控（`/ai-ops/*`）盯 LLM 的成本/Token/成功率/脱敏状态，注入检测实时监控（SSE 事件流 + 告警审核闭环）盯 Prompt 注入的每一层扫描结果与高危告警处置。
+
+**解决的安全本质问题**：三个「黑盒」——① **调用黑盒**：每个 LLM 调用花多少钱、多少 Token、哪个场景、成功率如何、是否脱敏，之前无任何运维视图，模型选型与成本优化无从谈起。② **异步扫描黑盒**：注入检测是分层异步的，规则层毫秒级放行/拦截后，ML/语义/上下文仍在后台跑，可能追加检出——这些增量结果不实时推给安全运营，攻击就悄悄漏过了。③ **告警无闭环**：高危检出若只进列表、无人确认/驳回，无法证明「已处置」，也就无法审计。
+
+**方法论简述**：三条链闭环——
+- **调用监控链**：所有 LLM 调用统一走 `utils/llm_client.py`，`finally` 块 `LlmStatsCollector.record()` 无侵入埋点（scene/model/elapsed_ms/status/sanitize/provider/tokens/cost）→ `/ai-ops/overview` 聚合 KPI（总调用/Token/成本/成功率 + 注入检出/阻断/待确认告警/输出护栏失败率）+ 10 场景树（每场景调用/Token/成本/最近 3 次状态/脱敏开关/注入阻断）→ **动态风险等级**（基础风险 −1/项已生效消减措施：已脱敏/注入阻断中/监控有效）；`PUT /ai-ops/scene/{scene}` 逐场景切换模型或脱敏，`/ai-ops/scene/{scene}/register-app` 把场景注册为注入监控 app；`/ai-ops/recent-events` 合并注入检测/LLM 调用/输出护栏三类事件按时间倒序。
+- **实时告警链**：`injection_sse_hub.SSEHub` 广播中心，每个监控连接订阅一个 `asyncio.Queue`；`chat_injection.py` 在各层完成时 `broadcast_sync` 推送 `scan_start / layer_result(rule/ml/semantic/context) / scan_complete`；`/ai-security/monitor/stream` 走公共路由 + `?token=` 参数（EventSource 无法设 Authorization 头），30s heartbeat 保活；前端用 EventSource 订阅实时刷新，扫描分层结果秒级上屏。
+- **告警闭环链**：扫描完成后 `highest_severity ∈ {CRITICAL, HIGH}` 自动生成告警（alerts.json，`ALT-日期-随机`）→ `/ai-security/monitor/alerts` 待审核列表 + `/ai-security/monitor/alerts/summary` 高危汇总 → admin `ack`（确认）/`dismiss`（标记误报），动作写 `INJ-AUDIT-{日期}.jsonl` 审计；第三方应用凭注册时下发的 `app_key`（非 JWT）调 `/ai-security/monitor/apps/scan` 接入注入检测。
+
+**关键设计决策**：
+- **埋点统一收敛在 LLM 客户端**：采集逻辑只写在 `llm_client` 一处，所有场景调用必经此地，杜绝漏采；`deque(maxlen=200)` 限内存，统计不落盘可热重启。
+- **规则层优先、异步深化**：规则层命中即放行/拦截（毫秒级），ML/语义/上下文后台线程继续跑、可追加检出与告警，前端状态不卡「检测中」——既快又深。
+- **SSE 事件驱动而非轮询**：后台线程 `broadcast_sync` 直写队列，队列满自动踢出慢订阅者；`?token` 方案是为兼容 EventSource 的工程妥协。
+- **动态风险而非静态标签**：风险等级随已生效消减措施逐级下调，运营看到的是「实际剩余风险」，而非写死的风险标签。
+- **高危自动告警 + 全审计**：CRITICAL/HIGH 才生成告警避免噪音刷屏；确认/驳回动作留痕，误报可 `dismiss`，处置可追溯。
+
+**落地方式**：安全运营中心一屏三区（宏观 KPI / 中观场景树 / 微观事件流）实时盯防；高危注入自动告警推送到监控台，值班确认或驳回；定期看调用成本/Token/成功率做模型选型与限流调优；第三方应用注册拿 `app_key` 接入统一注入防线。
+
+---
+
+### 2.20 安全态势可视化
+
+**一句话定义**：全局安全「驾驶舱」（M7）——`/dashboard/*` 五个大屏把 FindingStore 里的真实扫描结果变成可决策的态势：综合态势（评分/资产/高危/修复率）、安全运营（任务/待办/周度闭环）、数据安全治理（PII 分布/合规达标率）、安全事件（P0-P4 响应期限）、供应链（Demo 预留）。
+
+**关键要点**：
+- **真实数据优先 + Demo 兜底**：每个大屏先查 FindingStore（SQLite），空库时才回退 `DemoDataManager`，且都带 `is_demo` 标记——前端据此提示数据可信度，不拿演示数据冒充真实结果。
+- **综合态势评分**：`security_score = 修复率×0.5 + 43`（Demo 常量加权，clamp 0-100）——评分以真实修复率为主轴、常量补足量纲，让分数落在可读区间；四宫格 KPI 为安全评分/资产总数/高危漏洞/修复率。
+- **TOP5 风险资产**：按 `critical×10 + high` 排序取前 5，逐资产列出 CVE 与标题——高危集中在哪台资产一目了然。
+- **30 天趋势**：`get_trend_data(30)` 按天聚合新增/修复 finding 数量双线图，看修复速度是否跑赢检出。
+- **数据安全大屏**：PII finding 按 title 映射 6 类（身份证/手机号/银行卡/邮箱/IP/地址），severity → L1-L4 分类分布；合规达标率按 compliance finding 的 open 占比计算，合规详情按 finding 标题首部大写前缀正则（`[A-Z][A-Za-z0-9/ .]+`）分组，PIPL/GDPR/CCPA 等任意大写开头法规均可归组。
+- **安全事件看板**：`IncidentResponse` 实时列出 P0-P4 开放事件 + 各自响应期限，超期风险显性化。
+
+**落地方式**：安全负责人每天扫一眼综合态势（评分/高危/TOP 资产）；运营大屏跟进运行中任务与周度修复；数据安全大屏看 PII 治理与合规达标率；事件看板保障 P0-P4 分级响应 SLA。
+
+---
+
+### 2.21 安全问题统一管理
+
+**一句话定义**：所有模块的检测结果统一落一处（M8）——`FindingStore` 的 Product→ScanRun→Finding 三层模型把所有 SAST/SCA/PII/合规/渗透发现归一化，统一查询、统一状态流转、全程审计追溯。
+
+**关键要点**：
+- **SQLite 主存储**：三层模型持久化在 `database.py` 的 ORM 表（`finding_product` / `finding_scan_run` / `finding_record`），SQLite 不可用直接报错——JSON 仅作为显式导出格式，不再是主存储。
+- **四态状态机**：`open / fixed / false_positive / pending_fix`，每次流转写 `status_history`（to / timestamp / comment）——谁在什么时间把哪条发现改成什么状态，全程可追溯。
+- **批次管理**：每次扫描一个 ScanRun（running / completed / failed），记录 total/new/resolved 三类 finding 计数，支持按产品关联批次与发现清单。
+- **统一查询 API**：`GET /findings` 按 status / severity / module 筛选，返回完整字段（CVE/描述/修复建议/位置）；状态更新走业务端点（如 `PATCH /remediation-item/{id}` 更新修复项执行状态）。
+
+**落地方式**：各模块扫描完 `finish_scan` 把 finding 写入统一存储 → 前端/仪表盘/门禁聚合读同一数据源 → 修复人员通过业务端点流转状态，`status_history` 留痕作为审计依据。
+
+---
+
+### 2.22 安全 Skill 管理
+
+**一句话定义**：把本平台的安全编码红线沉淀成可一键初始化 / 无感分发到目标仓库的「Skill 模板」（M13）——`modules/skill_manager` 的模板存储 + 生成器把 12 个内置 YAML 模板渲染成 CLAUDE.md/.cursor/rules 等 6 种 AI 工具格式，`secstack_init.py` CLI 与 REST/MCP 双入口落地到任意项目，并支持 Git-native 无感分发到全公司仓库（见下）。
+
+**关键要点**：
+- **12 个内置模板**：基础安全 `secstack-core`（安全编码红线）/ `secstack-secrets`（密钥处理细则）/ `secstack-regulatory`（合规编码红线）/ `secstack-tech-react`（React 前端安全）/ `secstack-tech-spring`（Spring Boot 安全）/ `secstack-dependency`（依赖与版本管控）+ 4 个 AI 安全模板（`ai-prompt-security` Prompt 安全编码 / `ai-agent-security` Agent 工具调用安全 / `ai-rag-defense` RAG 投毒防御 / `ai-model-audit` 模型文件审计加载）+ 2 个流程型 skill（`secstack-local-dev-scan` 提交前自检，规则为空、usage_guide 单源渲染成 SKILL.md，承载 2.6 的护栏助手层；`secstack-plan-gate` 设计时安全约束，内嵌 66 项 CheckList（22 红线不可裁 + 44 建议默认融入可裁剪）对 12 类输出「安全采纳说明」，随默认包同铺、比 local-dev-scan 更靠左）。
+- **6 种导出格式**：`generator.py` 的 FORMATS 一次性渲染 `CLAUDE.md` / `.cursor/rules` / `copilot-instructions.md` / `.windsurfrules` / `SKILL.md` / `SECURITY.md`，同一套模板规则适配主流 AI 编程工具。
+- **REST API**：`system_routes.py` 的 13 个 `/skills/*` 端点覆盖模板 CRUD / 导出 / 项目初始化 / 合规检查 / 项目注册 / 同步 / 格式列表（同文件另承载 chat/task/health/docs/llm 端点）。
+- **双入口落地**：根目录 `secstack_init.py` CLI（本地/API 双模式，`--dry-run` 预览 / `--update` 增量）给开发者在终端用；`mcp_server` 3 个工具（`list_skill_templates` / `init_project` / `check_project_compliance`）让 Claude Code 直接完成初始化与合规追踪。
+- **Git-native 无感分发**：同一套模板三入口铺到全公司仓库——新仓库建自 GitLab `secure-project-template`（内容即 `scripts/gitlab_rollout.py emit-pack` 产物，自带护栏）；老仓库 `scripts/gitlab_rollout.py` 对 GitLab 组内逐个开 `chore/add-secstack-policy` 分支 + MR（默认 dry-run 出清单，`--apply` 真建）；本地用 init.templateDir / `POST /api/skills/init` 就近接入。**各管一段 · 标记隔离**：`.claude/SECSTACK-POLICY.md` 红线正文 = 模板 `claude-md-universal.md` 全文（唯一作者源，安全自有，中心覆盖写）；`CLAUDE.md` 开发自有 → 只重建 `<!-- SECSTACK_POLICY_START/END -->` 受管块（幂等，绝不整文件覆盖）；`.gitignore` 只去重受管块、用户行不动；`.gitlab-ci.yml` 策略门禁按 marker 整段重建（仓库用外部 CI 且无此文件时不注入，MR 如实标注）。`modules/skill_manager/policy_dist.py` 纯函数由 A/B 两端共用，防渲染漂移。**交付集边界**：`emit-pack` / `rollout` 只下发 `.claude/SECSTACK-POLICY.md` + `CLAUDE.md` + `.gitignore` + `.gitlab-ci.yml` + 流程型 skill 文件（默认 7 份）；`.cursor/rules/security.mdc` 与 `.github/copilot-instructions.md` 由**初始化路径**（CLI / REST / MCP / 前端规则页）单独产出，且源是规则模板而非红线正文——走 GitLab 模板接入的仓库需另补一次初始化才能覆盖 Cursor / Copilot 用户。
+- **策略版本单源**：模板 `claude-md-universal.md` 头部 `策略版本: 1.2.1` 为唯一版本源（与护栏 `get_policy_version` 同源同正则）；「落后」= 仓库所持版本 ≠ 中心版本，接入文件一律按中心当前版**如实下发**——不夹带「只升不降」的 clamp，中心降版后重跑即如实回滚。
+
+**落地方式**：项目接入时选模板组合 → CLI 或 MCP 初始化生成对应工具规则文件（老仓库走 Git-native 批量 MR）→ 提交进仓库让 AI 编程工具自动遵循（护栏场景见 2.6 的提交前自检）→ 定期 `check_project_compliance` 复核仓库是否仍符合红线。
+
+---
+
+### 2.23 身份认证与访问控制
+
+**一句话定义**：全平台的登录与授权底座（M23）——`modules/auth` 提供 JWT（HS256）双令牌（access 1 小时 + refresh 7 天）+ bcrypt 密码哈希 + admin/user 两级 RBAC，`require_auth` / `require_admin` 依赖守护 30+ 敏感路由，登录限速防暴力破解，登出即撤销令牌。
+
+**关键要点**：
+- **JWT 双令牌 + 撤销**：access_token 60 分钟短过期（`ACCESS_TOKEN_EXPIRE_MINUTES=60`）、refresh_token 7 天；每个令牌带 `jti` 唯一 ID，登出时把 jti 写入 SQLite 撤销黑名单（`RevokedTokenORM`），黑名单内的令牌立即失效；改密接口不撤销已签发令牌。
+- **bcrypt 密码哈希**：passlib `CryptContext(schemes=["bcrypt"])`，验证走 `verify_password`；默认创建 admin 与 user2026 双账户并标记 `must_change_password`，首次登录强制改密。
+- **RBAC 两级**：`admin`（全部权限 + 用户/角色管理）、`user`（常规操作）；路由层用 `require_auth`（任意有效 token）/ `require_admin`（仅 admin）强制，非管理请求访问管理端点自动 401/403。
+- **登录限速**：`failed_attempts` 累计，连续失败 5 次把 `locked_until` 设为 30 分钟后，期间登录直接 429；成功后自动清零并解锁。
+- **MCP 专用令牌**：`POST /auth/mcp-token` 为当前用户签发用于远程 MCP SSE 调用的 access token，附 Claude Code 配置示例，供 `.claude/settings.local.json` 填写 `Authorization: Bearer`。
+
+**落地方式**：首次启动自动建默认账户 → 登录拿双令牌 → 前端把 access token 存 localStorage 并随请求携带 → 访问管理端点靠 `require_admin` 拦截非授权角色 → 登出后旧令牌因 jti 黑名单失效；改密仅提示重新登录，已签发令牌不撤销。
+
+---
+
+### 2.24 白盒代码审计 Agent（双引擎 + 诚实降级 + 独立评测）
+
+**一句话定义**：把平台已有的静态检测能力封装成一个可脱离 UI 复跑的审计 Agent——给定代码目录，内置引擎恒可用、Semgrep CE 可选叠加，两路发现按「文件 + 行 + 归一化类别」合并，输出一份逐字节可复现的 JSON 报告与哈希链账本；任何引擎缺失、超时或超预算都会如实降级为 `partial`，不允许被读成「没有漏洞」。
+
+**解决的本质问题**：扫描器「报 0 条」同时可能是「真没有」和「根本没跑成」。页面式 SAST 只回答「这一页显示什么」，不回答「这轮到底扫没扫全」；双引擎对同一行给出不同粒度类别时还会重复计数。审计需要的是可判分的产物，而不是一次性的页面结果。
+
+**方法论简述**：三段编排（detect → triage → report）——`detect` 先整目录跑一次 Semgrep（可选），再逐文件跑内置引擎；`triage` 合并双引擎发现，并可选调用 loopback LLM 做 keep/drop/unsure 降噪（默认关闭，只降噪不新增发现）；`report` 稳定排序、原子写盘并置终态。动作走 `agent_core` 的默认拒绝动作注册表，每步进哈希链账本（只记状态/计数/digest，不落源码）。
+
+**关键设计决策**：
+
+- **双引擎互补而非二选一**：内置引擎复用 SecStack 现有 `SastScanner`（Python/JS/Java/Go 四语言 quick 正则 14 条）与 `TaintAnalyzer`（22 源 / 12 汇），零新增依赖、恒可用；Semgrep CE 1.187.0 装在独立 venv，只用仓库内 11 条本地规则，显式 `--metrics=off`、子进程环境白名单、`shell=False` 参数列表——不联网、不外发源码。缺 Semgrep 时状态只能是 `unavailable`，内置发现照常返回。
+- **跨引擎归一口径**：去重 key =（相对路径, 行号, 归一化类别），合并取最高严重度与置信度、引擎来源求并集；同一行的粗分类「危险函数」会并入该行唯一的具体类别，避免内置引擎与 Semgrep 把同一条 pickle 漏洞算两次；同一行有 ≥2 个具体类别时保持分开。
+- **失败关闭的状态语义**：引擎状态为 `ok / partial / unavailable / timeout / error / bad_json`，另加 `coverage`（扫了几个文件、拒了哪些、为什么）与 `incomplete` 原因列表，三处冗余表达同一件事；**只有所有请求的引擎都 ok 且所有文件都扫过，整体才允许为 ok**。
+- **独立评测，不让自评算证据**：冻结 rubric = 评测版本 + 判定阈值 + 语料 sha256；质量按「(行, 类别)」计算 micro P/R/F1；另加 4 项负向对照（路径越界必须被拒 / 报告与账本不得出现明文口令 / 打乱标注后 F1 必须跌破 0.5 / 缺引擎必须是 `unavailable` + `partial` 且内置发现仍在），任一对照失败则整次评测作废。当前 17 例手写语料上，Semgrep 臂 F1 1.0、内置臂 0.9167（内置把 pickle 归入粗类，按语义真值计为一条漏报 + 一条误报），属**本地自测，不代表真实项目检出率**。
+
+**边界**：CLI（`python -m whitebox_agent.run_agent`）仍是本地真源，后端路由（`POST /api/whitebox/scan`）、前端页面与 CI 步骤已接入同一套编排与失败关闭语义；**Web 端点只收上传 ZIP 或粘贴代码，不接受服务器路径**，ZIP 经 ZipSlip / 解压炸弹 / 扩展名白名单过滤，临时目录用完即删，每请求独立哈希链账本。源码不出机器（Semgrep 只用本地规则、metrics 关闭；LLM 分流只允许 loopback 且默认关闭，增益未经 A/B 验证）；CodeQL 引擎本期未做（体积与私有代码授权问题，见 10.2）；`verify` 字段只是按类别给出的红队验证建议，标注 `heuristic`，不是证据。
+
+**落地方式**：安装 Semgrep（可选）→ CLI 指定目标目录与场景配置，或在「开发安全 → 白盒审计 Agent」粘贴代码 / 上传 ZIP → 跑三阶段 → 同时读 JSON 里的 `findings` / `engines` / `coverage` / `incomplete` 四块；缺引擎或超预算时报告会明确说「没扫全」，而不是给一份看起来干净的 0 条。
+
+---
+
 ## 3. 前端能力全景
 
 平台以 Vanilla JS SPA 呈现，功能按前端导航组组织。以下按导航组展示核心功能界面截图——实现细节见上文「核心安全方案」对应章节。
@@ -551,7 +780,7 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 ![AI安全大脑-模板工作流](images/AI安全大脑-模板工作流.png)
 
-> **AI 安全大脑模板工作流**：预置 5 个工作流模板（全代码审计 / Web 渗透测试 / 数据安全评估 / 合规审计 / 威胁建模）——模板带 DAG 依赖与参数解析，确认计划后一键编排执行。
+> **AI 安全大脑模板工作流**：预置 15 个工作流模板（全代码审计 / Web 渗透测试 / 数据安全评估 / 合规审计 / 威胁建模等）——模板带 DAG 依赖与参数解析，确认计划后一键编排执行。
 
 ### 3.2 开发安全 · 安全需求与设计
 
@@ -607,7 +836,7 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 ![数据血缘图谱](images/数据血缘图谱.png)
 
-> **数据血缘图谱**：数据流转血缘关系——字段从来源 → 加工 → 去向的完整链路可视化，支撑影响面分析与合规追溯。
+> **数据血缘图谱**：数据流转血缘关系——字段从来源 → 加工 → 去向的完整链路可视化，支撑影响面分析与合规追溯。自研代码血缘之外，可选只读对接企业数据目录（OpenMetadata）拉取表级/列级血缘，与代码血缘按 `source` 隔离展示。
 
 ![数据生命周期管理](images/数据生命周期管理.png)
 
@@ -629,7 +858,7 @@ RiskScorer 加权融合五层分数（L1=0.15 / L2=0.30 / L3=0.25 / L4=0.20 / L5
 
 **① 一张资产图谱串联一切，是「活的攻防地图」**。所有发现——漏洞、攻击面、数据分级、基线状态、渗透结论——统一写入 FindingStore 并关联到资产节点，查看任意资产时同时可见它的漏洞列表、攻击面标签、数据分级与基线合规状态，这种跨域互见是独立安全工具做不到的。更进一步的机制：影子资产 `unconfirmed`→`confirmed` 转正、孤儿 Finding 自动归因到资产、AI 渗透结果幂等回写台账形成反哺闭环。→ 详见 2.1 · 2.4 · 6.4
 
-**② 以「推演」替代「扫描」，生产环境终于敢被评估**。不在生产环境打真实攻击流量，而是基于资产拓扑做概率推演。自研 Dijkstra + Yen's K + BFS 四场景概率推演（script_kiddie/advanced/apt × auth/zone/controls），虚实双轨并行；推演→派单→人工验证→实证翻红→反哺→优先级重排的完整闭环，每个高置信度路径都带 `verify_steps` 供复现。→ 详见 2.4 · 2.12 · 5.2
+**② 以「推演」替代「扫描」，生产环境终于敢被评估**。不在生产环境打真实攻击流量，而是基于资产拓扑做概率推演。自研 Dijkstra + Yen's K + BFS 概率推演（3 种攻击者画像 script_kiddie/advanced/apt × auth/zone/controls 门控），虚实双轨并行；推演→派单→人工验证→实证翻红→反哺→优先级重排的完整闭环，每个高置信度路径都带 `verify_steps` 供复现。→ 详见 2.4 · 2.12 · 5.2
 
 **③ LLM 约束在状态机与人工断点中，默认「假设 LLM 不可信」**。AI 只负责策略与调度，不现场写攻击脚本：Web 目标先经 katana 爬取真实路径、SPA JS bundle 提取 API 端点，再针对真实端点攻击而非盲扫根 URL；已知靶场场景走 app_probe 确定性探测（敏感文件/空字节穿越/布尔 SQLi）；其余利用动作经弹药库五层按指纹匹配已知 PoC。V1 ReAct 迭代到 V3 LangGraph 六节点有向图约束行为边界；`brain_think` 内置间接 Prompt 注入检测；ROE 四层防线 + `requires_approval` 人工审批断点 + resume 恢复；哈希链审计日志让每次 AI 决策可追溯、不可篡改。→ 详见 2.8 · 2.9 · 2.10
 
@@ -827,7 +1056,7 @@ docker compose -f deploy/docker-compose.yml up -d
 |------|------|----------|
 | 后端框架 | FastAPI + Uvicorn | 异步原生支持 SSE 流式响应（AI Brain/LangGraph 渗透需要服务端推送），OpenAPI 自动生成为 MCP 工具发现提供 schema |
 | 数据库 | SQLite + SQLAlchemy ORM | 单机零运维依赖，闭包表、图邻接表、ORM 模型统一存储；25 个 ORM 模型通过幂等迁移管理 schema 变更 |
-| 认证 | JWT HS256 + bcrypt + JTI 黑名单 | 8 小时过期 + 登出立即失效 + RBAC 三级（admin/analyst/viewer），登录失败限速防爆破 |
+| 认证 | JWT HS256 + bcrypt + JTI 黑名单 | access 1 小时 + refresh 7 天 + 登出立即失效 + RBAC 两级（admin/user），登录失败限速防爆破 |
 | 攻击图引擎 | 自研 heapq + 邻接表 | 需要运行时凭据上下文注入（Edge.get_weight(context) 动态调整），现有图库（networkx/Neo4j）不原生支持 |
 | 图调度 | LangGraph StateGraph | 替代 V1 线性 ReAct，六节点显式状态图 + 人工审批断点 |
 | SCA 引擎 | Docker cyclonedx + Dependency-Track + OSV.dev | 真实运行时依赖解析（非静态 pom.xml 匹配），DT 提供 SBOM 仓库和持续监控，OSV.dev 提供实时 CVE 查询和自动降级 |
@@ -846,11 +1075,10 @@ docker compose -f deploy/docker-compose.yml up -d
 SecStack/
 ├── backend/                         # 业务后端
 │   ├── main.py                      #   FastAPI 应用入口 + 生命周期管理
-│   ├── api.py                       #   路由注册：24 认证路由 + 4 公开路由
+│   ├── api.py                       #   路由注册：23 认证路由 + 4 公开路由
 │   ├── deps.py                      #   JWT 认证依赖注入（require_auth / require_admin）
 │   ├── middleware.py                 #   请求日志 + 限流 + CSP 安全头
-│   ├── database.py                  #   SQLAlchemy ORM 模型定义 + 幂等迁移
-│   ├── routes/                      #   31 个路由文件，按安全域组织
+│   ├── routes/                      #   38 个路由文件，按安全域组织
 │   │   ├── asset_target_routes.py   #     资产 CRUD + 图谱查询 + 端点管理
 │   │   ├── attack_surface_routes.py #     攻击面查询 + 暴露面分析
 │   │   ├── battle_map.py            #     作战沙盘 + 验证工单派发与裁决
@@ -865,7 +1093,7 @@ SecStack/
 │   ├── engine/                      #   攻击图与风险分析引擎
 │   │   ├── attack_graph.py          #     有向图模型（AttackGraph + Edge + 邻接表存储）
 │   │   ├── attack_path_finder.py    #     BFS + Dijkstra + Yen's K + ATT&CK 战术顺序校验
-│   │   ├── attack_simulator.py      #     BFS 四场景概率推演（因果三分离概率模型）
+│   │   ├── attack_simulator.py      #     BFS 概率推演（因果三分离概率模型）
 │   │   ├── fingerprint_engine.py    #     12 规则指纹匹配引擎
 │   │   ├── fingerprint_rules.py     #     规则注册表（12 条，确定性纯函数）
 │   │   ├── risk_scorer.py           #     双因子风险评分（likelihood × impact）
@@ -882,7 +1110,7 @@ SecStack/
 │   │   ├── state.py                 #     PentestState TypedDict 定义
 │   │   └── nodes.py                 #     六节点函数实现
 │   └── services/                    #   业务聚合 + 技能执行器 + 流水线聚合
-├── modules/                         # 业务模块（31 个目录，按安全域独立）
+├── modules/                         # 业务模块（34 个目录，按安全域独立）
 │   ├── supply_chain/                #   供应链安全：remediation / scan_audit / exemption_store / maven_bom
 │   ├── data_security/               #   数据安全：governance / lifecycle / classify_policy / taint_tracker / masking / cross_border
 │   ├── penetration/                 #   渗透测试：pentest_planner / vuln_validator / sandbox / rule_engine
@@ -901,7 +1129,7 @@ SecStack/
 │   ├── js/main.js                   #   全局状态管理 + Toast + 导航分发
 │   ├── js/router.js                 #   Hash SPA 路由 + 视图懒加载
 │   ├── js/api.js                    #   API 封装：JWT 注入 + loading 状态 + 错误处理
-│   ├── js/modules/                  #   33 个功能模块（按视图组织）
+│   ├── js/modules/                  #   35 个功能模块（按视图组织）
 │   ├── js/utils/                    #   工具函数：topologyRenderer / asset-tree-renderer
 │   ├── js/lib/                      #   公共库：heatmap-component / force-worker
 │   └── vendor/                      #   第三方库：g6 / echarts / mermaid / d3-force / marked / purify
@@ -915,10 +1143,12 @@ SecStack/
 │   ├── Dockerfile.sandbox           #   渗透沙箱镜像（seccomp + AppArmor + 非 root）
 │   └── nginx.conf                   #   反向代理 + MCP SSE 长连接支持
 ├── agent/                           # Agent 子系统（Shannon DAG 编排合规流水线）
+├── whitebox_agent/                  # 白盒审计 Agent（双引擎 + 三阶段 + 独立评测；CLI + 后端路由 + 前端入口 + CI，7 个测试文件 / 76 用例，另有 10 条路由用例）
 ├── utils/                           # 工具库：finding_store / retriever / embedder / chunker 等
-├── tests/                           # 86 测试文件，覆盖核心链路
+├── tests/                           # 164 个测试文件，覆盖核心链路
 ├── data/                            # 知识库 + FAISS/BM25 索引 + secstack.db
 ├── docs/                            # 设计文档 + 架构方案
+├── database.py                      # SQLAlchemy ORM 模型 + 引擎（WAL 并发优化）+ 幂等迁移
 ├── requirements.txt                 # Python 依赖
 └── .env.example                     # 环境变量模板
 ```
@@ -932,21 +1162,25 @@ SecStack/
 - [x] AssetNode 双模资产模型（逻辑/物理）+ 闭包表子树查询 + 40+ 类型父子约束校验
 - [x] 12 规则指纹引擎 → ATT&CK 技战术自动映射（确定性匹配，不依赖外部情报）
 - [x] 自研有向攻击图引擎：heapq Dijkstra（凭据上下文注入）+ Yen's K 多路径 + ATT&CK 战术顺序校验
-- [x] BFS 四场景概率推演（script_kiddie/advanced/apt × auth/zone/controls）+ 因果三分离概率模型
+- [x] BFS 概率推演（3 种攻击者画像 script_kiddie/advanced/apt × auth/zone/controls 门控）+ 因果三分离概率模型
 - [x] 人工验证工单 → 确认翻红/驳回阻断 → 概率回写 → 路径重排（反馈闭环）
 - [x] SCA 全链路治理：Docker cyclonedx SBOM → 双源 CVE → 杠杆排序 → 三圈选型 → 哈希链锚定 → verify-rescan delta → 双签豁免
 - [x] 三级可验证基线（红线/L1/L2）+ 正例反例教学 + 8 类 CI/CD 自动检查 + exit code 1 阻断
-- [x] 数据安全全链：四级 PII 融合识别 → GB/T 43697 分类分级 → 角色脱敏 + FPE 加密 → AST 污点追踪 → 跨境合规
+- [x] 数据安全全链：四级 PII 融合识别 → GB/T 43697 分类分级 → 角色脱敏 + FPE 加密 → 代码级数据血缘 → 跨境合规
+- [x] 数据安全血缘可选旁路：OpenMetadata 2.0.9 只读同步（`source='om'` 与代码血缘隔离 + 失败关闭），真实启用态 E2E 17 项、浏览器 12 项通过；自动绑定字段别名与超限分页两项待补（见 10.2）
+- [x] 白盒代码审计 Agent v1：三阶段 detect→triage→report + 双引擎（平台 SAST 14 规则 / 22 源 12 汇 + Semgrep CE 1.187.0 本地 11 规则）+ 失败关闭状态语义（ok/partial/unavailable/timeout/error/bad_json）+ 冻结 rubric 评测（17 例自建语料、4 项负向对照；内置 F1 0.9167 / Semgrep F1 1.0，属本地自测）+ 76 用例；平台链路已接入（`POST /api/whitebox/scan` 上传/粘贴、前端入口、CI 两步），端点不开放服务器路径（见 10.2）
 - [x] LangGraph 六节点图调度（brain_think→skill_resolver→security_guard→tool_executor→aggregator→router）
 - [x] 弹药库五层按指纹匹配 + 四层安全防线 + 人工审批断点 + 六专家交叉验证
 - [x] 五层 Prompt 注入检测管线 + 成本感知 L3 降级 + 输出净化 + 三维限流
 - [x] Agent 工具调用沙箱（6 步守卫：权限→配额→dry_run→确认→快照→执行）
 - [x] 模型后门检测（pickle 字节码反汇编）+ SFT 训练数据 4 维扫描 + RLHF 审计
-- [x] 哈希链审计防篡改（HashBlock 1000 事件/Merkle 根锚定）+ operator_hash 操作人脱敏
+- [x] 哈希链审计防篡改模块（HashBlock 1000 事件/Merkle 根锚定，SHA256 含 merkle_root）——模块已实现并测试，生产接线与前端视图未完成（见 10.2）
 - [x] MCP STDIO + SSE 双模（JWT 认证）+ 39 工具每工具 @mcp_guard 沙箱检查
 - [x] Docker Compose 3 服务一键部署 + Nginx 反向代理 + MCP SSE 长连接
-- [x] CLI 9 子命令 + GitLab CI 集成 + pre-commit 密钥阻断（200+ 正则 + RF 降噪）
+- [x] CLI 9 子命令 + GitLab CI 集成 + pre-commit 密钥阻断（344 正则 + RF 降噪）
 - [x] 漏洞生命周期状态机（6 状态 × 合法流转路径表）+ audit.jsonl 审计追踪
+- [x] 护栏三层一表 · 护栏即助手：提交前自检 skill（`cli/local_dev_scan.py` 锁 `git diff HEAD` 只扫改动）+ `/api/guardrail/{check,resolve}` 真落 SQLite 台账（只记 H/C + 去重防抖）+ 推行看板数字可点下钻明细（`/api/guardrail/findings`）——助手层不替 CI，「CI 保底 + Skill 前移」
+- [x] Git-native 无感分发：GitLab `secure-project-template` 新仓库自带 / `scripts/gitlab_rollout.py` 批量 MR 铺老仓库 / 本地 init 就近接入；各管一段标记隔离（`SECSTACK-POLICY.md` 唯一作者源 + `CLAUDE.md` 受管块幂等），策略版本单源 `claude-md-universal.md` 1.2.1
 
 ### 10.2 规划中
 
@@ -957,7 +1191,11 @@ SecStack/
 - [ ] WASM sandbox 作为 Docker 轻量替代：当前工具执行必须启动 Docker 容器（冷启动 ~3s），对于高频短任务（如单次 curl 探测）过于笨重。WASM sandbox 可降到 <100ms
 - [ ] AI 渗透工具执行接入沙箱：当前 LangGraph 渗透经 backend/graph/nodes.py → _run_tool_step 直连 runner（_PENTEST_TOOLS 工具白名单、禁止 localhost 扫描、端口范围限制、CLI 参数白名单、输出脱敏），未经过 agent_security 六步守卫；modules/penetration/sandbox.py 的 ToolSandbox（LocalSandbox/DockerSandbox）已实现但未接线到 /api/penetration/sandbox/run（capability_registry 标记 PLANNED），规划将 AI 渗透工具执行统一收敛到沙箱门禁
 - [ ] 合规审计前端（审计中心页面）：新增 audit-routes（/audit/events、/audit/chain、/audit/chain/verify + 事件→封块同步）+ 前端 audit-log.js 三 tab（审计事件表/哈希链完整性/安全事件），复用 AuditTrail.query/export 与 HashChainArchive.verify_chain/get_stats。现状：哈希链休眠未接线（add_event 生产代码无人调用），审计日志/哈希链零前端视图，详见 docs/20260725_第一阶段总结/合规审计补前端方案与2.12-2.13模块核查.md
-- [ ] README 2.12/2.13 措辞修正：「自动派发」实为边 hover 手动派单、「Yen's K 自动重排」实为清模拟缓存（路径表 24h 过期才重排）；「操作人脱敏」「PIPL/GDPR/等保法规映射」未实现（引擎仅映射 iso_42001/gb_42888/wgxb/owasp）
 - [ ] 数据安全补充差分隐私模块：当前仅有脱敏和加密，缺少 DP 预算管理和噪声注入，无法满足统计查询场景的隐私保护需求
+- [ ] OM 旁路自动绑定字段别名：自动绑定当前只读资产指纹的 `fingerprint.host`，而现有资产多为 endpoint/ip/hostname 字段，真实数据基本不命中，目前依赖显式 `OM_ASSET_BINDINGS` 配置映射——需支持多字段别名匹配
+- [ ] OM 旁路同步分页：单次表数超过 `OM_MAX_TABLES_PER_SYNC` 时直接返回 `contract_error` 拒绝整单，大目录场景不可用——需按 `paging.total` 翻页拉取
+- [x] 白盒 Agent 接入平台链路：后端路由（上传/粘贴，不开放服务器路径）+ 前端入口 + CI 步骤已接入，沿用同一套失败关闭状态与冻结评测
+- [ ] 白盒 Agent 真实语料基准与 LLM 分流 A/B：现有 17 例语料为手写自测，需补开源仓库盲测与万行级规模/耗时数据；loopback LLM 分流默认关闭，需用同语料开/关对比证明误报削减后再决定是否默认启用
+- [ ] 白盒 Agent CodeQL 引擎：Semgrep CE + 内置双引擎已覆盖注入/反序列化/路径/密钥等模式，CodeQL 因 bundle 体积与私有代码授权本期未做，接入时按同样的适配器边界扩展
 - [ ] LLM 调用 token 级审计：从请求级统计下沉到 token 级，支持敏感 token 回溯和成本归因到具体安全域
 - [ ] 训练安全扩展模型权重级后门检测（当前仅 pickle 字节码级），接入 Neural Cleanse / ABS 等激活聚类方法
